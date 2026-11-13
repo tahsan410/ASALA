@@ -1,0 +1,59 @@
+name: Dropbox connection check
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check Dropbox login, scopes, upload, download and cleanup
+        env:
+          DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
+          DROPBOX_APP_SECRET: ${{ secrets.DROPBOX_APP_SECRET }}
+          DROPBOX_REFRESH_TOKEN: ${{ secrets.DROPBOX_REFRESH_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          echo "1) Getting a short-lived access token"
+          RESP=$(curl -sS --fail-with-body https://api.dropbox.com/oauth2/token \
+            -u "$DROPBOX_APP_KEY:$DROPBOX_APP_SECRET" \
+            -d grant_type=refresh_token \
+            -d refresh_token="$DROPBOX_REFRESH_TOKEN")
+          TOKEN=$(echo "$RESP" | jq -r .access_token)
+          echo "::add-mask::$TOKEN"
+          echo "Granted scopes: $(echo "$RESP" | jq -r .scope)"
+
+          echo "2) Uploading a tiny test file to the App Folder root"
+          echo "ASALA Dropbox check $(date -u +%FT%TZ)" > asala-check.txt
+          ORIG=$(sha256sum asala-check.txt | cut -d' ' -f1)
+          curl -sS --fail-with-body -X POST https://content.dropboxapi.com/2/files/upload \
+            -H "Authorization: Bearer $TOKEN" \
+            -H 'Dropbox-API-Arg: {"path":"/asala-check.txt","mode":"overwrite","mute":true}' \
+            -H "Content-Type: application/octet-stream" \
+            --data-binary @asala-check.txt > /dev/null
+          echo "Upload OK"
+
+          echo "3) Listing the App Folder root"
+          curl -sS --fail-with-body -X POST https://api.dropboxapi.com/2/files/list_folder \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "Content-Type: application/json" \
+            --data '{"path":""}' | jq -r '.entries[].name'
+
+          echo "4) Downloading it back and comparing checksums"
+          curl -sS --fail-with-body -X POST https://content.dropboxapi.com/2/files/download \
+            -H "Authorization: Bearer $TOKEN" \
+            -H 'Dropbox-API-Arg: {"path":"/asala-check.txt"}' \
+            -o downloaded.txt || { echo "Download failed:"; cat downloaded.txt; exit 1; }
+          BACK=$(sha256sum downloaded.txt | cut -d' ' -f1)
+          if [ "$ORIG" = "$BACK" ]; then echo "Integrity OK (checksums match)"; else echo "MISMATCH"; exit 1; fi
+
+          echo "5) Deleting the test file"
+          curl -sS --fail-with-body -X POST https://api.dropboxapi.com/2/files/delete_v2 \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "Content-Type: application/json" \
+            --data '{"path":"/asala-check.txt"}' > /dev/null
+          echo "Cleanup OK"
