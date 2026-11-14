@@ -1,0 +1,35 @@
+# Secrets and keys: never commit these
+.env
+.env.*
+!.env.example
+secrets/
+*.pem
+*.key
+*.p12
+
+# Database dumps, backups and restore-test files
+backups/
+restore-test/
+*.dump
+*.dump.*
+*.sql.gz
+*.age
+
+# Dependencies and build output
+node_modules/
+dist/
+build/
+.next/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+coverage/
+
+# Local tools and operating system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
