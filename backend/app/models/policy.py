@@ -1,6 +1,6 @@
 """Deletion and mutation policy (docs section 10), as data for the migration triggers (7C) and tests."""
 
-# Financial and history tables: ON DELETE RESTRICT everywhere, DELETE revoked, BEFORE DELETE trigger.
+# Financial and history tables: ON DELETE RESTRICT everywhere and a BEFORE DELETE trigger.
 NEVER_DELETE_TABLES = (
     "orders",
     "order_items",
@@ -30,9 +30,12 @@ NEVER_DELETE_TABLES = (
     "reward_return_reviews",
     "referrals",
     "loyalty_events",
+    # append-only tables are also never deleted (corrections are new rows)
+    "variant_price_history",
+    "referral_risk_signals",
 )
 
-# Also reject UPDATE (corrections are new reversal rows).
+# Also reject UPDATE (corrections are new reversal rows). audit_logs has its own guard (retention function only).
 APPEND_ONLY_TABLES = (
     "order_events",
     "stock_movements",
