@@ -1,0 +1,151 @@
+# ASALA MVP Scope
+
+Status: **Confirmed by the owner (MVP business rules are final).**
+This file adds to, and never replaces, `docs/DB_SCHEMA.md` (Revision 5.2), `docs/DECISIONS.md` and `docs/MIGRATIONS.md`.
+Where this file is simpler than the approved schema, the MVP uses a subset of the schema. Nothing approved is deleted.
+Migrations 0001 to 0003 stay as they are. Any schema change goes into a new migration, never an edit of an old one.
+
+## 1. Goal
+
+Launch a working ASALA online shop as soon as possible, with essential security and data integrity.
+Advanced accounting, FIFO costing, referrals, loyalty, shareholders and complex automation are deferred.
+
+## 2. In scope
+
+1. Premium responsive storefront that follows the approved design (`ASALA_com.html`), palette and original logo.
+2. Product catalogue, categories, search and product detail pages.
+3. Cart and guest checkout (no customer accounts).
+4. Real order creation with a unique Order ID.
+5. Guest order tracking with Order ID plus phone verification.
+6. Admin login at `/tfo331094`.
+7. Admin product, stock and order management.
+8. Real Neon PostgreSQL and Cloudinary image uploads.
+
+## 3. Deferred (not built in the MVP)
+
+FIFO costing and inventory lots, production batches, sales and ledger posting, returns and refunds, referrals, loyalty and rewards,
+shareholder management, customer accounts, 30-minute and 12-hour stock holds and the expiry sweep, delivery zone to district/area mapping,
+the full permission matrix, automated payment gateways, reviews, coupons, QR codes.
+The tables for these already exist in the schema and stay empty.
+
+## 4. Confirmed business rules (final for the MVP)
+
+### 4.1 Delivery charge (from the confirmed seed, editable by admin)
+
+| Zone | Charge (BDT) |
+|---|---|
+| BPATC | 0 |
+| Dhaka City | 60 |
+| Outside Dhaka | 110 |
+
+The customer selects one of the three zones at checkout. The backend recalculates the charge from `delivery_zones`; it never trusts the browser.
+
+### 4.2 Advance payment and balance
+
+| Case | Advance required | Collected on delivery |
+|---|---|---|
+| BPATC, COD | 0 (no advance payment) | Full order total |
+| Dhaka City or Outside Dhaka, COD | Delivery charge, paid in advance | Product amount (total minus advance) |
+| bKash or Nagad (any zone) | Delivery charge only, paid in advance | Product amount (total minus advance) |
+
+- In every case `advance_required = delivery_charge`, so BPATC orders (charge 0) need no advance and no payment record.
+- `balance_due_on_delivery = total - advance_required` (already a generated column in `orders`).
+- The customer sends the advance by bKash or Nagad and enters the transaction ID (TrxID) at checkout.
+  The system stores it as a `payments` row: `kind = payment`, `purpose = delivery_charge_advance`, `status = awaiting_verification`.
+- The admin verifies the TrxID by hand. Verification does not change the order status.
+- A payment `awaiting_verification` does not count. Only `verified` payments count (approved rule).
+- No card data, PINs or gateway secrets are ever stored. No automated gateway is claimed.
+
+### 4.3 Order confirmation (approved rule, unchanged)
+
+- Every order needs admin confirmation.
+- An order can be confirmed only when its advance requirement is met: either `advance_required = 0`, or verified payments cover `advance_required`.
+  The database trigger `trg_orders_status_guard` backs this up.
+- Payment verification and order confirmation are separate admin actions and separate events.
+
+### 4.4 Order flow
+
+`pending -> confirmed -> processing -> ready_for_dispatch -> shipped -> out_for_delivery -> delivered`.
+Cancellation is allowed from `pending` up to `ready_for_dispatch`. Returns and refunds are deferred (handled manually outside the system for now).
+
+### 4.5 Stock (simple MVP version)
+
+- Source of truth in the MVP: `stock_levels.on_hand_qty`, adjusted by the admin through `stock_adjustments` and `stock_movements`. No lots.
+- Available stock = `on_hand_qty` minus active `stock_reservations`.
+- At order submission the system checks that stock is available. It does not place a hold (holds are deferred).
+- When the admin confirms an order, the stock row is locked, availability is checked again and reservations are created in one transaction.
+  If stock is short, confirmation fails and the admin cancels with reason `out_of_stock`.
+- Stock is deducted only when the order is marked delivered (approved rule). Reservations then become `consumed`.
+- No negative stock, ever (database CHECK).
+- Known MVP trade-off: two customers can order the last unit at the same time. The first order confirmed wins; the other is cancelled.
+- Because there are no lots, the schema invariant `on_hand_qty = SUM(lots.quantity_remaining)` does not apply in the MVP.
+  When accounting is built later, opening balance lots are created from the then-current `on_hand_qty`.
+
+### 4.6 Order ID and tracking
+
+- Each order gets a unique number from the existing database sequence (`order_number_seq`). It is shown to customers as `ASALA-000123`.
+- Double-submit protection: one `idempotency_key` per checkout attempt plus the database unique constraint (approved rule).
+- Each submitted order also gets one `checkout_sessions` row with status `submitted` (the schema requires it).
+- Guest tracking needs the Order ID and the phone number used on the order.
+  Phones are normalized to `+8801XXXXXXXXX`. Failed attempts are rate limited through `login_attempts`.
+  A wrong Order ID and a wrong phone return the same generic message, so orders cannot be guessed.
+- Tracking shows only status, items, totals and delivery zone. It never shows the full address to anyone who fails verification.
+
+## 5. Admin (MVP)
+
+- Route: `/tfo331094`. This path is hidden, not a security measure; real protection is below.
+- Login with email and password (Argon2id) plus authenticator-app code (TOTP), as the staff MFA rule requires.
+  Account lockout after repeated failures (`failed_login_count`, `locked_until`).
+- Roles in the MVP: `super_admin` and `admin` have full access. Other role codes exist but the permission matrix stays open.
+- Session: a random token sent in the `Authorization` header, stored only as a SHA-256 hash in `auth_sessions`, with an expiry and revocation.
+  Cookies are not used because the free `pages.dev` and `onrender.com` addresses are different sites.
+- Every admin write action is recorded in `audit_logs` (no passwords, hashes, tokens or full phone numbers).
+- The first admin account is created by a local command that asks for the password on your own computer. Nobody else sees it.
+- Admin can: manage categories, products, variants, prices and images; adjust stock; view and filter orders;
+  verify or reject payments; confirm, process, ship, deliver and cancel orders; add internal notes.
+
+## 6. Hosting and services (free tiers, no custom domain)
+
+- Storefront and admin: Cloudflare Pages (`*.pages.dev`).
+- API: Render free web service (`*.onrender.com`). It sleeps when idle, so the site shows a visible "waking up" screen and retries (approved rule).
+- Database: Neon, production branch, pooled connection for the API. Cloudinary for images (public ID stored, never a URL).
+- API CORS allows only the Pages address. Public catalogue responses may be cached; carts, checkout, orders, tracking and admin are never cached.
+- Secrets live only in Render, Cloudflare and GitHub Actions secrets. None are committed.
+
+## 7. Database use
+
+Used in the MVP:
+`categories, products, product_variants, product_images, variant_price_history, stock_levels, stock_adjustments, stock_movements,
+stock_reservations, delivery_zones, checkout_sessions, orders, order_items, order_events, order_internal_notes, payments, shipments,
+staff_users, staff_mfa_credentials, staff_recovery_codes, auth_sessions, login_attempts, audit_logs, app_settings, roles, staff_user_roles`.
+
+Left empty: all other tables (customers and addresses, lots, production, holds, sales, returns, ledger, referrals, loyalty, rewards).
+
+Orders store a price and contact snapshot, so accounting can be built from delivered orders later without losing history.
+Financial and history rows stay protected by the existing delete and update triggers.
+
+## 8. Safety rules (unchanged)
+
+- No migration and no connection to production Neon without the owner's explicit approval. The owner runs production commands.
+- Migrations are first proven on a scratch database. A GitHub Actions workflow with a temporary PostgreSQL will run the migrations and tests on every push.
+- No paid service without approval. No secrets in Git.
+- Backups to Dropbox are required before real customer data is relied on (the backup job is not built yet).
+
+## 9. Milestones (one small tested ZIP each)
+
+| # | Delivers |
+|---|---|
+| M1 | Responsive storefront shell in the approved design with sample products, deployable to Cloudflare Pages |
+| M2 | Backend catalogue API on the real schema, search, product pages, CI with PostgreSQL |
+| M3 | Cart, guest checkout, real orders, tracking |
+| M4 | Admin login at `/tfo331094` with MFA |
+| M5 | Admin products, stock and Cloudinary uploads |
+| M6 | Admin orders: verify payment, confirm, ship, deliver, cancel |
+| M7 | Deploy to Render and Cloudflare, production migration (owner-approved), smoke test |
+
+## 10. Assumptions to confirm (not blocking M1)
+
+1. The advance for COD orders is also sent by bKash or Nagad (there is no other way to pay it in advance). The order's `payment_method`
+   records the customer's chosen option. The product balance is collected by the courier on delivery.
+2. Pending orders are never cancelled automatically in the MVP. The admin acts on them (the expiry sweep is deferred).
+3. Returns are recorded outside the system until the returns feature is built.
