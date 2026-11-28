@@ -1,7 +1,9 @@
 from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.catalog.router import router as catalog_router
 from app.config import get_settings
+from app.errors import register_error_handlers
 
 settings = get_settings()
 is_production = settings.app_env == "production"
@@ -19,6 +21,9 @@ app.add_middleware(
     allow_methods=["GET"],
     allow_headers=[],
 )
+
+app.include_router(catalog_router)
+register_error_handlers(app)
 
 
 @app.get("/health")

@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     cors_allowed_origins: str = "http://localhost:5173"  # comma-separated list
     database_url: SecretStr | None = None  # ASALA_DATABASE_URL, never printed or logged
     migration_database_url: SecretStr | None = None  # ASALA_MIGRATION_DATABASE_URL: DIRECT (non-pooled) Neon URL, migrations only
+    cloudinary_cloud_name: str | None = None  # ASALA_CLOUDINARY_CLOUD_NAME
 
     @property
     def cors_origins(self) -> list[str]:
