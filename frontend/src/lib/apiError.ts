@@ -1,0 +1,39 @@
+export type ApiErrorKind = 'network' | 'timeout' | 'http' | 'parse';
+
+/** Every failure of an API call ends up as one of these, so the screens can show a clear message. */
+export class ApiError extends Error {
+  readonly kind: ApiErrorKind;
+  readonly status: number | null;
+
+  constructor(kind: ApiErrorKind, message: string, status: number | null = null) {
+    super(message);
+    this.name = 'ApiError';
+    this.kind = kind;
+    this.status = status;
+  }
+}
+
+export function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.kind === 'http' && error.status === 404;
+}
+
+export function toApiError(error: unknown): ApiError {
+  return error instanceof ApiError ? error : new ApiError('network', 'Unexpected error');
+}
+
+/** Short Bangla message for the visitor. Never contains server details. */
+export function describeError(error: ApiError): { title: string; message: string } {
+  if (error.kind === 'timeout' || error.kind === 'network') {
+    return {
+      title: 'সংযোগ করা যাচ্ছে না',
+      message: 'সার্ভারের সাথে যোগাযোগ করা যায়নি। ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন।',
+    };
+  }
+  if (error.kind === 'parse') {
+    return { title: 'অপ্রত্যাশিত উত্তর', message: 'সার্ভার থেকে সঠিক তথ্য পাওয়া যায়নি। কিছুক্ষণ পরে আবার চেষ্টা করুন।' };
+  }
+  if (error.status !== null && error.status >= 500) {
+    return { title: 'সার্ভার এখন ব্যস্ত', message: 'সার্ভার সাময়িকভাবে সাড়া দিচ্ছে না। কিছুক্ষণ পরে আবার চেষ্টা করুন।' };
+  }
+  return { title: 'অনুরোধ সম্পন্ন হয়নি', message: 'অনুরোধটি সম্পন্ন করা যায়নি। আবার চেষ্টা করুন।' };
+}

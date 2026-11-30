@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Announcement } from './components/Announcement';
 import { CartDrawer, FloatingCart } from './components/CartUi';
 import { Categories, ProductGrid } from './components/Catalog';
@@ -6,54 +6,52 @@ import { Features, Newsletter, Story, Testimonials } from './components/Content'
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { Hero, Intro } from './components/Hero';
-import { products, type Category } from './data/products';
-import { filterProducts } from './lib/filter';
+import { NotFound } from './components/NotFound';
+import { ProductPage } from './components/ProductPage';
+import { RouterProvider, useFilters } from './lib/router';
 import { scrollToId } from './lib/scroll';
 import { CartProvider } from './state/cart';
 import { ToastProvider } from './state/toast';
 
 function Storefront() {
+  const { route, filters, setFilters } = useFilters();
   const [searchOpen, setSearchOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const [categoryId, setCategoryId] = useState<string | null>(null);
-
-  const visible = useMemo(() => filterProducts(products, query, categoryId), [query, categoryId]);
-  const filtered = categoryId !== null || query.trim() !== '';
 
   const changeQuery = (value: string) => {
-    if (query.trim() === '' && value.trim() !== '') scrollToId('products');
-    setQuery(value);
-    setCategoryId(null);
-  };
-
-  const pickCategory = (category: Category) => {
-    setCategoryId(category.id);
-    setQuery(category.shortLabel);
-    setSearchOpen(true);
-  };
-
-  const clearFilter = () => {
-    setQuery('');
-    setCategoryId(null);
+    // the first letter typed on the home page jumps to the product list
+    if (route.name === 'home' && filters.q.trim() === '' && value.trim() !== '') scrollToId('products');
+    setFilters({ q: value });
   };
 
   return (
     <>
-      <a className="skip-link" href="#products">
+      <a className="skip-link" href={route.name === 'home' ? '#products' : '#product-detail'}>
         পণ্যে যান
       </a>
       <Announcement />
-      <Header searchOpen={searchOpen} onToggleSearch={() => setSearchOpen((v) => !v)} query={query} onQueryChange={changeQuery} />
-      <main id="home">
-        <Hero />
-        <Intro />
-        <Categories onPick={pickCategory} />
-        <ProductGrid items={visible} filtered={filtered} onClear={clearFilter} />
-        <Features />
-        <Story />
-        <Testimonials />
-        <Newsletter />
-      </main>
+      <Header searchOpen={searchOpen} onToggleSearch={() => setSearchOpen((v) => !v)} query={filters.q} onQueryChange={changeQuery} />
+      {route.name === 'home' && (
+        <main id="home">
+          <Hero />
+          <Intro />
+          <Categories />
+          <ProductGrid filters={filters} setFilters={setFilters} />
+          <Features />
+          <Story />
+          <Testimonials />
+          <Newsletter />
+        </main>
+      )}
+      {route.name === 'product' && (
+        <main id="product-page">
+          <ProductPage key={route.slug} slug={route.slug} />
+        </main>
+      )}
+      {route.name === 'notFound' && (
+        <main id="not-found">
+          <NotFound />
+        </main>
+      )}
       <Footer />
       <FloatingCart />
       <CartDrawer />
@@ -63,10 +61,12 @@ function Storefront() {
 
 export default function App() {
   return (
-    <ToastProvider>
-      <CartProvider>
-        <Storefront />
-      </CartProvider>
-    </ToastProvider>
+    <RouterProvider>
+      <ToastProvider>
+        <CartProvider>
+          <Storefront />
+        </CartProvider>
+      </ToastProvider>
+    </RouterProvider>
   );
 }

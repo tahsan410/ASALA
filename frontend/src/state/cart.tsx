@@ -1,67 +1,25 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useState, type ReactNode } from 'react';
-import { productById, type Product } from '../data/products';
+import { STORAGE_KEY, cartReducer, cartTotals, parseStoredCart, serializeCart, type CartItem, type CartItemInput } from '../lib/cartModel.ts';
 
-// Only product ids and quantities are stored. Prices always come from the catalogue, never from storage.
-type Lines = Record<string, number>;
-type Action =
-  | { type: 'add'; id: string }
-  | { type: 'inc'; id: string }
-  | { type: 'dec'; id: string }
-  | { type: 'remove'; id: string };
-
-const STORAGE_KEY = 'asala.cart.v1';
-const MAX_QTY = 99;
-
-function reducer(lines: Lines, action: Action): Lines {
-  const qty = lines[action.id] ?? 0;
-  switch (action.type) {
-    case 'add':
-    case 'inc':
-      return { ...lines, [action.id]: Math.min(qty + 1, MAX_QTY) };
-    case 'dec': {
-      if (qty <= 1) return withoutKey(lines, action.id);
-      return { ...lines, [action.id]: qty - 1 };
-    }
-    case 'remove':
-      return withoutKey(lines, action.id);
-  }
-}
-
-function withoutKey(lines: Lines, id: string): Lines {
-  const next = { ...lines };
-  delete next[id];
-  return next;
-}
-
-function load(): Lines {
+// The cart lives in this browser only (localStorage). Prices shown here are a snapshot for display:
+// the server must recalculate everything at checkout.
+function load(): CartItem[] {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== 'object' || parsed === null) return {};
-    const clean: Lines = {};
-    for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
-      if (productById(id) && typeof value === 'number' && Number.isInteger(value) && value > 0) {
-        clean[id] = Math.min(value, MAX_QTY);
-      }
-    }
-    return clean;
+    return parseStoredCart(window.localStorage.getItem(STORAGE_KEY));
   } catch {
-    return {};
+    return [];
   }
 }
-
-export type CartLine = { product: Product; qty: number };
 
 type CartApi = {
-  lines: CartLine[];
+  lines: CartItem[];
   count: number;
   total: number;
   isOpen: boolean;
-  add: (id: string) => void;
-  inc: (id: string) => void;
-  dec: (id: string) => void;
-  remove: (id: string) => void;
+  add: (item: CartItemInput) => void;
+  inc: (variantId: string) => void;
+  dec: (variantId: string) => void;
+  remove: (variantId: string) => void;
   open: () => void;
   close: () => void;
 };
@@ -69,34 +27,28 @@ type CartApi = {
 const CartContext = createContext<CartApi | null>(null);
 
 export function CartProvider({ children }: { children: ReactNode }) {
-  const [stored, dispatch] = useReducer(reducer, {} as Lines, load);
+  const [lines, dispatch] = useReducer(cartReducer, [] as CartItem[], load);
   const [isOpen, setOpen] = useState(false);
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
+      window.localStorage.setItem(STORAGE_KEY, serializeCart(lines));
     } catch {
       /* private mode or storage full: the cart still works for this visit */
     }
-  }, [stored]);
+  }, [lines]);
 
-  const add = useCallback((id: string) => dispatch({ type: 'add', id }), []);
-  const inc = useCallback((id: string) => dispatch({ type: 'inc', id }), []);
-  const dec = useCallback((id: string) => dispatch({ type: 'dec', id }), []);
-  const remove = useCallback((id: string) => dispatch({ type: 'remove', id }), []);
+  const add = useCallback((item: CartItemInput) => dispatch({ type: 'add', item }), []);
+  const inc = useCallback((variantId: string) => dispatch({ type: 'inc', variantId }), []);
+  const dec = useCallback((variantId: string) => dispatch({ type: 'dec', variantId }), []);
+  const remove = useCallback((variantId: string) => dispatch({ type: 'remove', variantId }), []);
   const open = useCallback(() => setOpen(true), []);
   const close = useCallback(() => setOpen(false), []);
 
   const api = useMemo<CartApi>(() => {
-    const lines: CartLine[] = [];
-    for (const [id, qty] of Object.entries(stored)) {
-      const product = productById(id);
-      if (product) lines.push({ product, qty });
-    }
-    const count = lines.reduce((sum, l) => sum + l.qty, 0);
-    const total = lines.reduce((sum, l) => sum + l.product.price * l.qty, 0);
+    const { count, total } = cartTotals(lines);
     return { lines, count, total, isOpen, add, inc, dec, remove, open, close };
-  }, [stored, isOpen, add, inc, dec, remove, open, close]);
+  }, [lines, isOpen, add, inc, dec, remove, open, close]);
 
   return <CartContext.Provider value={api}>{children}</CartContext.Provider>;
 }
