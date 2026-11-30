@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { navLinks, site } from '../data/site';
+import { Link } from '../lib/router';
 import { useCart } from '../state/cart';
 import { useToast } from '../state/toast';
 import { CartIcon, HeartIcon, MenuIcon, SearchIcon } from './Icons';
 
 export function Brand() {
   return (
-    <a className="brand" href="#home" aria-label="ASALA Home">
+    <Link className="brand" to="#home" aria-label="ASALA Home">
       <span className="brand-symbol">
         <img
           className="brand-mark"
@@ -24,7 +25,7 @@ export function Brand() {
         <span className="brand-name">{site.name}</span>
         <span className="brand-sub">{site.tagline}</span>
       </span>
-    </a>
+    </Link>
   );
 }
 type Props = {
@@ -71,9 +72,9 @@ export function Header({ searchOpen, onToggleSearch, query, onQueryChange }: Pro
         <Brand />
         <div className="links">
           {navLinks.map((l) => (
-            <a key={l.href} href={l.href}>
+            <Link key={l.href} to={l.href}>
               {l.label}
-            </a>
+            </Link>
           ))}
         </div>
         <div className="actions">
@@ -92,9 +93,9 @@ export function Header({ searchOpen, onToggleSearch, query, onQueryChange }: Pro
         </div>
         <div className={'mobile-links' + (menuOpen ? ' show' : '')} id="mobileLinks">
           {navLinks.map((l) => (
-            <a key={l.href} href={l.href} onClick={() => setMenuOpen(false)}>
+            <Link key={l.href} to={l.href} onClick={() => setMenuOpen(false)}>
               {l.label}
-            </a>
+            </Link>
           ))}
         </div>
       </nav>

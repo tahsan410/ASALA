@@ -1,8 +1,10 @@
 import { useEffect, useRef } from 'react';
 import { formatCount, formatTaka } from '../lib/format';
+import { PLACEHOLDER_IMAGE } from '../lib/images.ts';
 import { useCart } from '../state/cart';
 import { useToast } from '../state/toast';
 import { CartIcon } from './Icons';
+import { SafeImage } from './SafeImage';
 
 export function FloatingCart() {
   const { count, total, open, isOpen } = useCart();
@@ -93,23 +95,25 @@ export function CartDrawer() {
         </div>
         <div className="cart-items">
           {lines.length === 0 && <div className="empty">আপনার কার্ট এখনো খালি।</div>}
-          {lines.map(({ product, qty }) => (
-            <div className="cart-item" key={product.id}>
-              <img src={product.image} width="72" height="76" alt="" />
+          {lines.map((item) => (
+            <div className="cart-item" key={item.variantId}>
+              <SafeImage src={item.image} fallback={PLACEHOLDER_IMAGE} width="72" height="76" alt="" />
               <div>
-                <h4>{product.name}</h4>
-                <small>{formatTaka(product.price)}</small>
+                <h4>{item.name}</h4>
+                <small>
+                  {item.variantLabel} · {formatTaka(item.price)}
+                </small>
                 <div className="qty">
-                  <button aria-label={`${product.name} কমান`} onClick={() => dec(product.id)}>
+                  <button aria-label={`${item.name} কমান`} onClick={() => dec(item.variantId)}>
                     −
                   </button>
-                  <span aria-label={`পরিমাণ ${qty}`}>{qty}</span>
-                  <button aria-label={`${product.name} বাড়ান`} onClick={() => inc(product.id)}>
+                  <span aria-label={`পরিমাণ ${item.qty}`}>{item.qty}</span>
+                  <button aria-label={`${item.name} বাড়ান`} onClick={() => inc(item.variantId)}>
                     +
                   </button>
                 </div>
               </div>
-              <button className="remove" aria-label={`${product.name} সরান`} onClick={() => remove(product.id)}>
+              <button className="remove" aria-label={`${item.name} সরান`} onClick={() => remove(item.variantId)}>
                 ×
               </button>
             </div>
