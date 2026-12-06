@@ -51,11 +51,13 @@ export function buildSearch(filters: Partial<Filters>): string {
   return text ? `?${text}` : '';
 }
 
-export type Route = { name: 'home' } | { name: 'product'; slug: string } | { name: 'notFound' };
+export type Route = { name: 'home' } | { name: 'product'; slug: string } | { name: 'checkout' } | { name: 'orderConfirmation' } | { name: 'notFound' };
 
 export function matchRoute(pathname: string): Route {
   const path = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
   if (path === '' || path === '/') return { name: 'home' };
+  if (path === '/checkout') return { name: 'checkout' };
+  if (path === '/order-confirmation') return { name: 'orderConfirmation' };
   const match = /^\/products\/([^/]+)$/.exec(path);
   if (match) {
     let slug = '';

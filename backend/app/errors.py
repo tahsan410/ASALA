@@ -1,5 +1,7 @@
 """Error answers for the API. Visitors never see stack traces, SQL or connection details."""
 import logging
+import re
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exception_handlers import http_exception_handler
@@ -18,10 +20,26 @@ class ServiceUnavailable(Exception):
     """The database is not configured or cannot be reached."""
 
 
+class CheckoutError(Exception):
+    """A checkout request that cannot be accepted. `code` is stable (the website maps it to a Bangla message);
+    `message` is a short English text without personal data. `extra` is added to the JSON answer."""
+
+    def __init__(self, code: str, message: str, status_code: int = 422, **extra: Any) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.status_code = status_code
+        self.extra = extra
+
+
+# Long digit runs (phone numbers), TrxID-like tokens and e-mail addresses must never reach a log line.
+_SENSITIVE = re.compile(r"\+?\d[\d\s-]{5,}\d|[\w.+-]+@[\w-]+\.[\w.]+|\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{8,20}\b")
+
+
 def _safe_first_line(exc: BaseException) -> str:
     first = (str(exc).splitlines() or [""])[0]
     try:
-        return redact(first)[:300]
+        return _SENSITIVE.sub("***", redact(first))[:300]
     except Exception:  # noqa: BLE001 - logging must never fail the request
         return "(message hidden)"
 
@@ -38,7 +56,7 @@ def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
         errors = [
-            {"field": ".".join(str(p) for p in e.get("loc", ()) if p not in ("query", "path")), "message": e.get("msg", "Invalid value")}
+            {"field": ".".join(str(p) for p in e.get("loc", ()) if p not in ("query", "path", "body")), "message": e.get("msg", "Invalid value")}
             for e in exc.errors()
         ]
         # The rejected input is deliberately not echoed back.
@@ -49,6 +67,12 @@ def register_error_handlers(app: FastAPI) -> None:
         response = await http_exception_handler(request, exc)
         response.headers["Cache-Control"] = "no-store"
         return response
+
+    @app.exception_handler(CheckoutError)
+    async def checkout_error(request: Request, exc: CheckoutError) -> JSONResponse:
+        # Expected business answers (stock, prices, payment rules). Nothing personal is logged.
+        logger.info("Checkout refused: %s", exc.code)
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.message, "code": exc.code, **exc.extra}, headers=NO_STORE)
 
     @app.exception_handler(ServiceUnavailable)
     async def unavailable(request: Request, exc: ServiceUnavailable) -> JSONResponse:

@@ -2,11 +2,13 @@ import { useState } from 'react';
 import { Announcement } from './components/Announcement';
 import { CartDrawer, FloatingCart } from './components/CartUi';
 import { Categories, ProductGrid } from './components/Catalog';
+import { CheckoutPage } from './components/CheckoutPage';
 import { Features, Newsletter, Story, Testimonials } from './components/Content';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { Hero, Intro } from './components/Hero';
 import { NotFound } from './components/NotFound';
+import { OrderConfirmationPage } from './components/OrderConfirmationPage';
 import { ProductPage } from './components/ProductPage';
 import { RouterProvider, useFilters } from './lib/router';
 import { scrollToId } from './lib/scroll';
@@ -25,7 +27,7 @@ function Storefront() {
 
   return (
     <>
-      <a className="skip-link" href={route.name === 'home' ? '#products' : '#product-detail'}>
+      <a className="skip-link" href={route.name === 'home' ? '#products' : route.name === 'product' ? '#product-detail' : '#main-content'}>
         পণ্যে যান
       </a>
       <Announcement />
@@ -47,13 +49,23 @@ function Storefront() {
           <ProductPage key={route.slug} slug={route.slug} />
         </main>
       )}
+      {route.name === 'checkout' && (
+        <main id="main-content">
+          <CheckoutPage />
+        </main>
+      )}
+      {route.name === 'orderConfirmation' && (
+        <main id="main-content">
+          <OrderConfirmationPage />
+        </main>
+      )}
       {route.name === 'notFound' && (
         <main id="not-found">
           <NotFound />
         </main>
       )}
       <Footer />
-      <FloatingCart />
+      {route.name !== 'checkout' && route.name !== 'orderConfirmation' && <FloatingCart />}
       <CartDrawer />
     </>
   );
