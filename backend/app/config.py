@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     database_url: SecretStr | None = None  # ASALA_DATABASE_URL, never printed or logged
     migration_database_url: SecretStr | None = None  # ASALA_MIGRATION_DATABASE_URL: DIRECT (non-pooled) Neon URL, migrations only
     cloudinary_cloud_name: str | None = None  # ASALA_CLOUDINARY_CLOUD_NAME
+    # Where customers send the advance payment. Public phone numbers, shown on the checkout page.
+    bkash_number: str | None = None  # ASALA_BKASH_NUMBER
+    nagad_number: str | None = None  # ASALA_NAGAD_NUMBER
 
     @property
     def cors_origins(self) -> list[str]:

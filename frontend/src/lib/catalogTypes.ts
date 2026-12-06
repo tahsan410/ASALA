@@ -55,49 +55,49 @@ export type ProductDetail = ProductSummary & {
 
 export type ProductPage = { items: ProductSummary[]; total: number; limit: number; offset: number };
 
-type Rec = Record<string, unknown>;
+export type Rec = Record<string, unknown>;
 
-function bad(path: string, expected: string): never {
+export function bad(path: string, expected: string): never {
   throw new ApiError('parse', `Unexpected response: ${path} should be ${expected}`);
 }
 
-function rec(value: unknown, path: string): Rec {
+export function rec(value: unknown, path: string): Rec {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) bad(path, 'an object');
   return value as Rec;
 }
 
-function list(value: unknown, path: string): unknown[] {
+export function list(value: unknown, path: string): unknown[] {
   if (!Array.isArray(value)) bad(path, 'a list');
   return value;
 }
 
-function str(o: Rec, key: string, path: string): string {
+export function str(o: Rec, key: string, path: string): string {
   const v = o[key];
   if (typeof v !== 'string') bad(`${path}.${key}`, 'a string');
   return v;
 }
 
-function strOrNull(o: Rec, key: string, path: string): string | null {
+export function strOrNull(o: Rec, key: string, path: string): string | null {
   const v = o[key];
   if (v === null || v === undefined) return null;
   if (typeof v !== 'string') bad(`${path}.${key}`, 'a string or null');
   return v;
 }
 
-function num(o: Rec, key: string, path: string): number {
+export function num(o: Rec, key: string, path: string): number {
   const v = o[key];
   if (typeof v !== 'number' || !Number.isFinite(v)) bad(`${path}.${key}`, 'a number');
   return v;
 }
 
-function numOrNull(o: Rec, key: string, path: string): number | null {
+export function numOrNull(o: Rec, key: string, path: string): number | null {
   const v = o[key];
   if (v === null || v === undefined) return null;
   if (typeof v !== 'number' || !Number.isFinite(v)) bad(`${path}.${key}`, 'a number or null');
   return v;
 }
 
-function bool(o: Rec, key: string, path: string): boolean {
+export function bool(o: Rec, key: string, path: string): boolean {
   const v = o[key];
   if (typeof v !== 'boolean') bad(`${path}.${key}`, 'true or false');
   return v;

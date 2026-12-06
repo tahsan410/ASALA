@@ -4,12 +4,18 @@ export type ApiErrorKind = 'network' | 'timeout' | 'http' | 'parse';
 export class ApiError extends Error {
   readonly kind: ApiErrorKind;
   readonly status: number | null;
+  /** Stable code of a refusal from the checkout API (for example "insufficient_stock"), when the server sent one. */
+  readonly code: string | null;
+  /** The JSON body of the refusal (codes, field errors, current prices ...), when the server sent one. */
+  readonly details: Record<string, unknown> | null;
 
-  constructor(kind: ApiErrorKind, message: string, status: number | null = null) {
+  constructor(kind: ApiErrorKind, message: string, status: number | null = null, code: string | null = null, details: Record<string, unknown> | null = null) {
     super(message);
     this.name = 'ApiError';
     this.kind = kind;
     this.status = status;
+    this.code = code;
+    this.details = details;
   }
 }
 

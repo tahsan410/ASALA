@@ -3,6 +3,7 @@ import { api } from './api.ts';
 import { ApiError, toApiError } from './apiError.ts';
 import { cached, invalidate } from './cache.ts';
 import type { Category, ProductDetail, ProductPage } from './catalogTypes.ts';
+import type { CheckoutOptions } from './checkoutTypes.ts';
 import { normalizeQuery } from './urlState.ts';
 import type { Filters } from './urlState.ts';
 
@@ -91,6 +92,10 @@ export function useProducts(filters: Filters): Remote<ProductPage> {
   const { category, sort } = filters;
   const key = `products|${category ?? ''}|${q}|${sort}`;
   return useRemote(key, () => api.products({ category, q, sort, limit: PRODUCT_LIMIT }), true);
+}
+
+export function useCheckoutOptions(): Remote<CheckoutOptions> {
+  return useRemote('checkout-options', () => api.checkoutOptions());
 }
 
 export function useProduct(slug: string): Remote<ProductDetail> {

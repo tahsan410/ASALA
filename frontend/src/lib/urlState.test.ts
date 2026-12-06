@@ -38,3 +38,11 @@ test('matchRoute', () => {
 test('productPath', () => {
   assert.equal(productPath('premium-cow-ghee'), '/products/premium-cow-ghee');
 });
+
+test('matchRoute knows the checkout pages', () => {
+  assert.deepEqual(matchRoute('/checkout'), { name: 'checkout' });
+  assert.deepEqual(matchRoute('/checkout/'), { name: 'checkout' });
+  assert.deepEqual(matchRoute('/order-confirmation'), { name: 'orderConfirmation' });
+  assert.deepEqual(matchRoute('/checkout/extra'), { name: 'notFound' });
+  assert.deepEqual(matchRoute('/order-confirmation/ASALA-000123'), { name: 'notFound' }); // an order is never opened by its number
+});

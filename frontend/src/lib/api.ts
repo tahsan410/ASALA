@@ -1,6 +1,8 @@
 import { ApiError } from './apiError.ts';
 import { parseCategoryList, parseProductDetail, parseProductPage } from './catalogTypes.ts';
 import type { Category, ProductDetail, ProductPage, SortKey } from './catalogTypes.ts';
+import { parseCheckoutOptions, parseOrderConfirmation } from './checkoutTypes.ts';
+import type { CheckoutOptions, CheckoutPayload, OrderConfirmation } from './checkoutTypes.ts';
 import { API_BASE_URL } from './config.ts';
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -33,35 +35,46 @@ export function createApiClient(options: { baseUrl: string; fetchImpl?: FetchLik
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const doFetch: FetchLike = options.fetchImpl ?? ((input, init) => fetch(input, init));
 
-  async function getJson(path: string, params?: Params): Promise<unknown> {
+  async function exchange(method: 'GET' | 'POST', path: string, options: { params?: Params; body?: unknown } = {}): Promise<{ status: number; data: unknown }> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
+      const headers: Record<string, string> = { Accept: 'application/json' };
+      const init: RequestInit = { method, headers, signal: controller.signal };
+      if (options.body !== undefined) {
+        // JSON bodies make browsers on another address send a permission check first (CORS preflight): the
+        // backend allows exactly POST + Content-Type for that. GET requests still send only Accept.
+        headers['Content-Type'] = 'application/json';
+        init.body = JSON.stringify(options.body);
+      }
       let response: Response;
       try {
-        // Only a safelisted header is sent, so browsers never need a CORS preflight for these GET requests.
-        response = await doFetch(buildUrl(baseUrl, path, params), {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
-          signal: controller.signal,
-        });
+        response = await doFetch(buildUrl(baseUrl, path, options.params), init);
       } catch {
         throw controller.signal.aborted
           ? new ApiError('timeout', 'The server took too long to answer')
           : new ApiError('network', 'Could not reach the server');
       }
-      if (!response.ok) throw new ApiError('http', `The server answered ${response.status}`, response.status);
+      let data: unknown;
       try {
-        return await response.json();
+        data = await response.json();
       } catch {
-        throw controller.signal.aborted
-          ? new ApiError('timeout', 'The server took too long to answer')
-          : new ApiError('parse', 'The server did not send valid JSON');
+        if (controller.signal.aborted) throw new ApiError('timeout', 'The server took too long to answer');
+        if (!response.ok) throw new ApiError('http', `The server answered ${response.status}`, response.status);
+        throw new ApiError('parse', 'The server did not send valid JSON');
       }
+      if (!response.ok) {
+        const body = typeof data === 'object' && data !== null && !Array.isArray(data) ? (data as Record<string, unknown>) : null;
+        const code = body && typeof body.code === 'string' ? body.code : null;
+        throw new ApiError('http', `The server answered ${response.status}`, response.status, code, body);
+      }
+      return { status: response.status, data };
     } finally {
       clearTimeout(timer);
     }
   }
+
+  const getJson = async (path: string, params?: Params): Promise<unknown> => (await exchange('GET', path, { params })).data;
 
   return {
     async categories(): Promise<Category[]> {
@@ -80,6 +93,17 @@ export function createApiClient(options: { baseUrl: string; fetchImpl?: FetchLik
     },
     async product(slug: string): Promise<ProductDetail> {
       return parseProductDetail(await getJson(`/api/products/${encodeURIComponent(slug)}`));
+    },
+    async checkoutOptions(): Promise<CheckoutOptions> {
+      return parseCheckoutOptions(await getJson('/api/checkout/options'));
+    },
+    /**
+     * Places a guest order. `created` is false when the server recognised the same checkout attempt (same
+     * idempotency key) and sent back the order that already exists. A timeout is safe to retry for that reason.
+     */
+    async placeOrder(payload: CheckoutPayload): Promise<{ confirmation: OrderConfirmation; created: boolean }> {
+      const { status, data } = await exchange('POST', '/api/checkout/orders', { body: payload });
+      return { confirmation: parseOrderConfirmation(data), created: status === 201 };
     },
   };
 }

@@ -70,3 +70,15 @@ test('a damaged or hostile saved cart is cleaned, not trusted', () => {
   assert.equal(cleaned[0].variantId, 'v-tea');
   assert.equal(cleaned[0].qty, MAX_QTY);
 });
+
+test('set quantity, refresh prices from the server, and clear', () => {
+  let items = cartReducer([], { type: 'add', item: tea });
+  items = cartReducer(items, { type: 'add', item: ghee });
+  items = cartReducer(items, { type: 'set', variantId: 'v-tea', qty: 7 });
+  assert.equal(items[0].qty, 7);
+  assert.equal(cartReducer(items, { type: 'set', variantId: 'v-tea', qty: 500 })[0].qty, MAX_QTY);
+  assert.deepEqual(cartReducer(items, { type: 'set', variantId: 'v-tea', qty: 0 }).map((i) => i.variantId), ['v-ghee']); // 0 removes the line
+  const refreshed = cartReducer(items, { type: 'refresh', prices: [{ variantId: 'v-tea', unitPrice: 400 }, { variantId: 'unknown', unitPrice: 1 }, { variantId: 'v-ghee', unitPrice: -5 }] });
+  assert.deepEqual(refreshed.map((i) => i.price), [400, 650]); // unknown ids and negative prices are ignored
+  assert.deepEqual(cartReducer(items, { type: 'clear' }), []);
+});

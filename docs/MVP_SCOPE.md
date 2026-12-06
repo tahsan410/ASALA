@@ -149,3 +149,33 @@ Financial and history rows stay protected by the existing delete and update trig
    records the customer's chosen option. The product balance is collected by the courier on delivery.
 2. Pending orders are never cancelled automatically in the MVP. The admin acts on them (the expiry sweep is deferred).
 3. Returns are recorded outside the system until the returns feature is built.
+
+## 11. Guest checkout as built (M4)
+
+Numbering note: the work was split differently from the table in section 9. Milestone 3 became "storefront connected to the catalogue API"
+and milestone 4 is guest checkout. Admin login, stock and order management follow.
+
+Endpoints: `GET /api/checkout/options` (active zones with charges, bKash/Nagad receiving numbers) and `POST /api/checkout/orders`
+(places a guest order, never cached). There is no way to read an order back by its number yet (tracking is a later module).
+
+Rules implemented as in section 4: charges and totals are recalculated from `delivery_zones` and `product_variants`; the request cannot
+carry a price, charge, total or status (unknown fields are refused); the advance equals the delivery charge; a zero advance creates no
+payment row; a submitted TrxID is stored as `awaiting_verification` and the order stays `pending`; stock is checked but never reserved or
+deducted; the order, items, advance payment, checkout session and events are written in one transaction.
+
+Decisions taken while building (please confirm):
+
+1. **COD with an advance** (Dhaka City, outside Dhaka): the customer says whether the advance was sent by bKash or Nagad and gives that
+   TrxID. The order keeps `payment_method = cod`; the payment row has `method = bkash` or `nagad` (section 10, assumption 1).
+2. **Receiving numbers** are not in the repository. They come from the environment variables `ASALA_BKASH_NUMBER` and `ASALA_NAGAD_NUMBER`.
+   While a number is missing, the checkout page refuses orders that need an advance by that method.
+3. **Delivery zone** is the customer's explicit choice and is never guessed. It is refused only when `delivery_zone_areas` maps the
+   entered district/area to a different zone (the table is empty until the open mapping decision is made, so unmapped addresses are
+   accepted as chosen). A zone's `min_order_amount` and `free_delivery_min_order` are honoured when set (the seed leaves them empty).
+4. **Duplicates:** each checkout attempt has a key (`orders.idempotency_key`, unique). The same key with the same details returns the
+   existing order (HTTP 200); the same key with different details is refused (409). The same TrxID cannot pay two orders of one provider.
+5. **Available stock** = `on_hand_qty` minus active reservations minus active, unexpired holds (the formula of DB_SCHEMA 5.3). Two customers
+   can still order the last unit; the first order the admin confirms wins (section 4.5).
+6. **Order numbers** are `ASALA-` plus six digits of `order_number_seq`. A failed attempt can leave a gap in the numbers.
+7. **Not built:** protection against automated order spam (rate limits, captcha). Orders always need admin confirmation, but this should be
+   added before the shop is announced.

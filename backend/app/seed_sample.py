@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db import get_engine, normalize_database_url, redact
 from app.models.catalog import Category, Product, ProductVariant
+from app.models.inventory import StockLevel
 
 CATEGORIES = [
     ("tea", "সিলেটি চা", "Sylheti Tea"),
@@ -37,6 +38,7 @@ PRODUCTS = [
 ]
 
 SAMPLE_NOTE = "নমুনা পণ্য। চূড়ান্ত বিবরণ শীঘ্রই যুক্ত হবে।"
+SAMPLE_STOCK = 100  # development databases only: lets test orders pass the stock check
 
 
 def seed(session: Session) -> tuple[int, int, int]:
@@ -81,6 +83,11 @@ def seed(session: Session) -> tuple[int, int, int]:
             )
             added_v += 1
     session.flush()
+    # Sample stock for every sample variant that has no stock row yet (never changes an existing row).
+    for variant in session.scalars(select(ProductVariant).where(ProductVariant.sku.like("SMP-%"))).all():
+        if session.get(StockLevel, variant.id) is None:
+            session.add(StockLevel(variant_id=variant.id, on_hand_qty=SAMPLE_STOCK))
+    session.flush()
     return added_c, added_p, added_v
 
 
@@ -93,7 +100,7 @@ def main() -> int:
         print("ASALA_DATABASE_URL is not set in your .env file.")
         return 1
     url = normalize_database_url(settings.database_url.get_secret_value())
-    print("This writes SAMPLE products into the database below (the password is not shown):")
+    print("This writes SAMPLE products (with sample stock) into the database below (the password is not shown):")
     print(f"  host: {url.host}")
     print(f"  database: {url.database}")
     print("Use a scratch or local database only, never production.")

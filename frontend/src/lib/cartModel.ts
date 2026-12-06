@@ -18,7 +18,10 @@ export type CartAction =
   | { type: 'add'; item: CartItemInput }
   | { type: 'inc'; variantId: string }
   | { type: 'dec'; variantId: string }
-  | { type: 'remove'; variantId: string };
+  | { type: 'remove'; variantId: string }
+  | { type: 'set'; variantId: string; qty: number }
+  | { type: 'refresh'; prices: { variantId: string; unitPrice: number }[] } // the server's current prices
+  | { type: 'clear' };
 
 // v1 held ids of the static sample products and is intentionally not read any more.
 export const STORAGE_KEY = 'asala.cart.v2';
@@ -39,6 +42,19 @@ export function cartReducer(items: CartItem[], action: CartAction): CartItem[] {
       return items.flatMap((i) => (i.variantId !== action.variantId ? [i] : i.qty <= 1 ? [] : [{ ...i, qty: i.qty - 1 }]));
     case 'remove':
       return items.filter((i) => i.variantId !== action.variantId);
+    case 'set':
+      return Number.isInteger(action.qty) && action.qty >= 1
+        ? items.map((i) => (i.variantId === action.variantId ? { ...i, qty: Math.min(action.qty, MAX_QTY) } : i))
+        : items.filter((i) => i.variantId !== action.variantId);
+    case 'refresh': {
+      const current = new Map(action.prices.map((p) => [p.variantId, p.unitPrice]));
+      return items.map((i) => {
+        const price = current.get(i.variantId);
+        return price !== undefined && Number.isFinite(price) && price >= 0 ? { ...i, price } : i;
+      });
+    }
+    case 'clear':
+      return [];
   }
 }
 

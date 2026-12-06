@@ -20,6 +20,9 @@ type CartApi = {
   inc: (variantId: string) => void;
   dec: (variantId: string) => void;
   remove: (variantId: string) => void;
+  setQty: (variantId: string, qty: number) => void;
+  refreshPrices: (prices: { variantId: string; unitPrice: number }[]) => void;
+  clear: () => void;
   open: () => void;
   close: () => void;
 };
@@ -42,13 +45,16 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const inc = useCallback((variantId: string) => dispatch({ type: 'inc', variantId }), []);
   const dec = useCallback((variantId: string) => dispatch({ type: 'dec', variantId }), []);
   const remove = useCallback((variantId: string) => dispatch({ type: 'remove', variantId }), []);
+  const setQty = useCallback((variantId: string, qty: number) => dispatch({ type: 'set', variantId, qty }), []);
+  const refreshPrices = useCallback((prices: { variantId: string; unitPrice: number }[]) => dispatch({ type: 'refresh', prices }), []);
+  const clear = useCallback(() => dispatch({ type: 'clear' }), []);
   const open = useCallback(() => setOpen(true), []);
   const close = useCallback(() => setOpen(false), []);
 
   const api = useMemo<CartApi>(() => {
     const { count, total } = cartTotals(lines);
-    return { lines, count, total, isOpen, add, inc, dec, remove, open, close };
-  }, [lines, isOpen, add, inc, dec, remove, open, close]);
+    return { lines, count, total, isOpen, add, inc, dec, remove, setQty, refreshPrices, clear, open, close };
+  }, [lines, isOpen, add, inc, dec, remove, setQty, refreshPrices, clear, open, close]);
 
   return <CartContext.Provider value={api}>{children}</CartContext.Provider>;
 }

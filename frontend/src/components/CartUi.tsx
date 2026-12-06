@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { formatCount, formatTaka } from '../lib/format';
 import { PLACEHOLDER_IMAGE } from '../lib/images.ts';
+import { useRouter } from '../lib/router';
 import { useCart } from '../state/cart';
 import { useToast } from '../state/toast';
 import { CartIcon } from './Icons';
@@ -38,6 +39,7 @@ export function FloatingCart() {
 export function CartDrawer() {
   const { isOpen, close, lines, total, inc, dec, remove } = useCart();
   const { show } = useToast();
+  const { navigate } = useRouter();
   const drawerRef = useRef<HTMLElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
 
@@ -73,8 +75,14 @@ export function CartDrawer() {
     };
   }, [isOpen, close]);
 
-  const checkout = () =>
-    show(lines.length ? 'চেকআউট শীঘ্রই চালু হচ্ছে। এখনো অর্ডার নেওয়া হচ্ছে না।' : 'প্রথমে কার্টে পণ্য যোগ করুন');
+  const checkout = () => {
+    if (lines.length === 0) {
+      show('প্রথমে কার্টে পণ্য যোগ করুন');
+      return;
+    }
+    close();
+    navigate('/checkout');
+  };
 
   return (
     <>
