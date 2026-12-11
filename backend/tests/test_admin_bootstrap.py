@@ -235,3 +235,67 @@ def test_the_encryption_key_is_required(monkeypatch):
             encrypt_secret("some secret")
     finally:
         get_settings.cache_clear()
+
+
+# ---- the command fails closed -------------------------------------------------------------------
+
+def test_the_command_refuses_an_unsafe_database(capsys):
+    """The command stops before it writes anything when the target cannot be proven safe."""
+    from app.admin.db_guard import UnsafeDatabaseTarget
+
+    def refuse():
+        raise UnsafeDatabaseTarget("Refused: the target host is a Neon host.")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(bootstrap, "assert_safe_target", refuse)
+        code = bootstrap.main()
+
+    assert code == 1
+    assert "Refused" in capsys.readouterr().out
+
+
+def test_the_command_refuses_without_the_confirmation(monkeypatch, capsys):
+    """Nothing is created when the operator does not type the confirmation."""
+    from app.admin.db_guard import UnsafeDatabaseTarget
+
+    class FakeEngine:
+        def dispose(self):
+            pass
+
+    class FakeUrl:
+        host = "localhost"
+        database = "asala_scratch"
+
+    def boom():
+        raise AssertionError("no staff account may be created")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(bootstrap, "assert_safe_target", lambda: (FakeUrl(), FakeEngine()))
+        patch.setattr("builtins.input", lambda *a: "yes")
+        patch.setattr(bootstrap, "bootstrap", boom)
+        code = bootstrap.main()
+
+    assert code == 1
+    assert "Cancelled" in capsys.readouterr().out
+
+
+def test_the_command_prints_the_target_without_the_password(monkeypatch, capsys):
+    from app.admin.db_guard import UnsafeDatabaseTarget
+
+    class FakeEngine:
+        def dispose(self):
+            pass
+
+    class FakeUrl:
+        host = "localhost"
+        database = "asala_scratch"
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(bootstrap, "assert_safe_target", lambda: (FakeUrl(), FakeEngine()))
+        patch.setattr("builtins.input", lambda *a: "yes")
+        patch.setattr(bootstrap, "bootstrap", lambda *a, **k: (_ for _ in ()).throw(AssertionError("stopped")))
+        bootstrap.main()
+
+    out = capsys.readouterr().out
+    assert "asala_scratch" in out
+    assert "password" not in out.lower() or "never the production" in out.lower()

@@ -103,6 +103,19 @@ Cancellation is allowed from `pending` up to `ready_for_dispatch`. Returns and r
 - The first admin account is created by a local command that asks for the password on your own computer. Nobody else sees it.
 - Admin can: manage categories, products, variants, prices and images; adjust stock; view and filter orders;
   verify or reject payments; confirm, process, ship, deliver and cancel orders; add internal notes.
+- The admin area and the picture manager are described in `docs/ADMIN.md`.
+
+### 5.1 Pictures (M5, implemented)
+
+- The file is checked on the server before anything is stored: the format is read from the magic bytes, SVG and
+  XML-SVG are refused, a corrupt file is refused, the file may not be larger than 10 MiB, the sides must be between
+  200 and 6000 pixels, and a decompression bomb is refused (Pillow `MAX_IMAGE_PIXELS` = 40 million).
+- The public ID is made by the server. The uploaded file name never reaches Cloudinary.
+- A picture is removed from the database and committed **before** Cloudinary is asked to destroy the file. A destroy
+  that fails is written down in `audit_logs`, so the orphan can be found later.
+- An upload whose database write fails triggers a compensating destroy. A failed compensation is written down in a
+  transaction of its own.
+- The database keeps the public ID, never a URL. The storefront fields `image`, `imageAlt` and `images[]` are unchanged.
 
 ## 6. Hosting and services (free tiers, no custom domain)
 
@@ -179,3 +192,36 @@ Decisions taken while building (please confirm):
 6. **Order numbers** are `ASALA-` plus six digits of `order_number_seq`. A failed attempt can leave a gap in the numbers.
 7. **Not built:** protection against automated order spam (rate limits, captcha). Orders always need admin confirmation, but this should be
    added before the shop is announced.
+
+## 12. The admin area as built (M5)
+
+Milestone 5 is split: this section covers what is now built, the rest of the table in section 9
+(stock and order management) follows in M6.
+
+**Built:** the admin sign-in at `/tfo331094`, the picture manager for the products, and the owner-only
+commands that make the first super admin and clean up orphaned Cloudinary assets. `docs/ADMIN.md` has the
+full description.
+
+**No migration was needed.** The tables (`staff_users`, `staff_mfa_credentials`, `auth_sessions`,
+`staff_user_roles`, `audit_logs`, `product_images`) and the role codes (`super_admin`, `admin`) already
+existed, and the historical migrations and `backend/migrations/snapshots/v0001/` are untouched.
+
+Decisions taken while building (please confirm):
+
+1. **Role codes, not a permission matrix.** Only `super_admin` and `admin` may change the shop. The other
+   role codes exist but grant nothing yet, because the permission matrix stays open (section 5).
+2. **Opaque bearer tokens.** The token is random, is kept only as a SHA-256 hash in `auth_sessions`, and
+   lives in the browser's `sessionStorage`. It ends when the tab is closed.
+3. **MFA enrollment is not optional.** A staff member whose `enabled_at` is `NULL` cannot sign in at all.
+   The provisioning URI is printed once, by the local command, and never stored, logged or audited.
+4. **The picture check happens on the server.** The browser check is a courtesy. The server reads the
+   format from the magic bytes, refuses SVG, refuses a corrupt file, refuses a file above 10 MiB, refuses
+   sides outside 200-6000 pixels and refuses a decompression bomb.
+5. **Commit before destroy.** The database row is removed and committed before Cloudinary is asked to
+   destroy the file. A destroy that fails becomes an orphan, and it is written down in `audit_logs` so it
+   can be found later.
+6. **The orphan cleanup is deliberately slow.** It needs the public IDs on the command line, `--confirm`,
+   the exact text `DELETE ORPHANS`, and it checks the database again right before every delete.
+7. **Not built:** the picture manager handles pictures only. Product, price, stock and order management are
+   the next milestones. There is no staff self-service and no password reset: a forgotten password is
+   changed by a local command.
