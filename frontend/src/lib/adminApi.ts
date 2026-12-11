@@ -1,10 +1,13 @@
 // The admin API.
 //
 // Every call carries the bearer token in the `Authorization` header. The token
-// is read from the session and is never put into a URL, a query string or a
-// log line.
+// is read from the session at the moment of the call (see `currentSessionToken`
+// below), so a sign-in or a sign-out that happens while the page is open is
+// picked up immediately. The token is never put into a URL, a query string or
+// a log line.
 
 import { ApiError } from './apiError.ts';
+import { loadSession } from './adminSession.ts';
 import { API_BASE_URL } from './config.ts';
 import { parseImage, parseImageList, parseStaff, type AdminImage, type AdminImageList, type AdminStaff } from './adminTypes.ts';
 
@@ -160,6 +163,22 @@ export function createAdminApi(options: { baseUrl: string; fetchImpl?: FetchLike
   };
 }
 
+/**
+ * The token of the session that is open right now.
+ *
+ * This is read on every call, not once at load time: the admin signs in and
+ * out while the page is open, and a token that was captured at import time
+ * would be missing or stale.
+ */
+export function currentSessionToken(): string | null {
+  try {
+    return loadSession()?.token ?? null;
+  } catch {
+    // A browser that blocks sessionStorage simply has no session.
+    return null;
+  }
+}
+
 export type AdminApi = ReturnType<typeof createAdminApi>;
 
-export const adminApi: AdminApi = createAdminApi({ baseUrl: API_BASE_URL });
+export const adminApi: AdminApi = createAdminApi({ baseUrl: API_BASE_URL, token: currentSessionToken });

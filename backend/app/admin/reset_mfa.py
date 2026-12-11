@@ -28,6 +28,10 @@ def _find_staff(session: Session, email: str) -> StaffUser | None:
 def reset_mfa(session: Session, staff: StaffUser) -> tuple[str, bool]:
     """Give the staff member a new secret and leave the enrollment unconfirmed.
 
+    The secret is printed BEFORE the code is asked for, so the operator can add
+    it to the authenticator app first and then type the code that app produces.
+    The same order as `bootstrap_super_admin`.
+
     Returns (secret, confirmed).
     """
     secret = generate_secret()
@@ -48,6 +52,15 @@ def reset_mfa(session: Session, staff: StaffUser) -> tuple[str, bool]:
         after={"email": staff.email, "mfa_state": "pending_verification"},
     )
     session.commit()
+
+    # The secret reaches the screen before the code is asked for, and only on
+    # the operator's own terminal. It is never logged and never audited.
+    print("")
+    print("Add this to your authenticator app:")
+    print(f"  {provisioning_uri(secret, staff.email)}")
+    print(f"  Manual entry key: {secret}")
+    print("")
+    print("This URI contains your MFA secret. Do not share it.")
 
     code = input("Enter the 6-digit code from your authenticator app: ").strip()
     if not verify_code(secret, code):
@@ -89,13 +102,7 @@ def main() -> int:
                 print(f"No staff account with the e-mail address '{email}'. Nothing was changed.")
                 return 1
 
-            secret, confirmed = reset_mfa(session, staff)
-            print("")
-            print("Add this to your authenticator app:")
-            print(f"  {provisioning_uri(secret, staff.email)}")
-            print(f"  Manual entry key: {secret}")
-            print("")
-            print("This URI contains the MFA secret. Do not share it.")
+            _secret, confirmed = reset_mfa(session, staff)
             if confirmed:
                 print("MFA enrollment finished. This account can now sign in.")
                 return 0

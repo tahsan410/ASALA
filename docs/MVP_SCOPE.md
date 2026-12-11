@@ -198,8 +198,9 @@ Decisions taken while building (please confirm):
 Milestone 5 is split: this section covers what is now built, the rest of the table in section 9
 (stock and order management) follows in M6.
 
-**Built:** the admin sign-in at `/tfo331094`, the picture manager for the products, and the owner-only
-commands that make the first super admin and clean up orphaned Cloudinary assets. `docs/ADMIN.md` has the
+**Built:** the admin sign-in at `/tfo331094`, the picture manager for the products, and the five owner-only
+commands: `bootstrap_super_admin` (the first super admin), `create_admin` (further accounts), `reset_mfa`
+(a new MFA enrollment), `find_orphan_assets` (read-only) and `cleanup_orphan_assets`. `docs/ADMIN.md` has the
 full description.
 
 **No migration was needed.** The tables (`staff_users`, `staff_mfa_credentials`, `auth_sessions`,

@@ -101,10 +101,18 @@ or delete route.
 
 ## 5. The owner-only commands
 
-Both commands refuse to run unless `ASALA_ADMIN_BOOTSTRAP_DATABASE_URL` is
-set and the database it names is in
+Five commands write to the database, so all of them refuse to run unless
+`ASALA_ADMIN_BOOTSTRAP_DATABASE_URL` is set and the database it names is in
 `ASALA_ADMIN_BOOTSTRAP_ALLOWED_DATABASE`. They never touch the production
 branch by accident.
+
+| Command | What it does |
+|---|---|
+| `bootstrap_super_admin` | makes the **first** super admin (once only) |
+| `create_admin` | makes an **additional** staff account |
+| `reset_mfa` | starts a new MFA enrollment for an existing account |
+| `find_orphan_assets` | lists the Cloudinary assets no product uses (read-only) |
+| `cleanup_orphan_assets` | removes the assets you name, with two confirmations |
 
 ### Making the first super admin
 
@@ -123,6 +131,57 @@ the TOTP secret. It is printed once and never stored in the database, never
 logged and never written to an audit row.** Scan it, then type the 6-digit
 code back into the command. Only then is `enabled_at` set, and only then can
 the account sign in.
+
+This command works only while no staff account exists at all. For every
+account after the first, use `create_admin`.
+
+### Making an additional staff account
+
+```
+cd backend
+.\.venv\Scripts\python -m app.admin.create_admin
+```
+
+It asks for the e-mail address, the full name and the password on your own
+computer, then waits for the text `CREATE ADMIN`.
+
+The new account gets the role `admin`. It has **no working MFA yet**, so it
+cannot sign in until you enroll it with `reset_mfa`. This is deliberate: a
+half-made account must never be usable.
+
+A **second `super_admin`** is a deliberate act by someone who already holds the
+role. It needs a live session token from an existing super admin:
+
+```
+.\.venv\Scripts\python -m app.admin.create_admin --super-admin
+```
+
+The token is read from the `ASALA_ADMIN_TOKEN` environment variable and is
+checked against the session table: it must belong to a signed-in
+`super_admin`, and it must not have expired. **The token is never written to
+an audit row.** Clear the variable afterwards.
+
+### Starting a new MFA enrollment
+
+Use this when an authenticator phone is lost or replaced.
+
+```
+cd backend
+.\.venv\Scripts\python -m app.admin.reset_mfa owner@example.com
+```
+
+It works on one account, named on the command line, and it needs the database
+guard to pass like every other owner-only command.
+
+The account is put back to "not enrolled" (`enabled_at` is cleared) and a
+**new** secret is made. The command then prints the provisioning URI and the
+manual entry key **before** it asks for the 6-digit code, so you can add the
+new secret to the authenticator app first and then type the code that app
+shows. The secret is printed on your own terminal only: it is never logged and
+never written to an audit row.
+
+If the code is not accepted, the enrollment stays unfinished and the account
+cannot sign in. Run the command again to try once more.
 
 ### Finding and removing orphaned Cloudinary assets
 
@@ -145,8 +204,15 @@ a `product_images` row points at is never removed.
 | `ASALA_CLOUDINARY_API_KEY` | uploading and removing pictures |
 | `ASALA_CLOUDINARY_API_SECRET` | uploading and removing pictures |
 | `ASALA_CLOUDINARY_CLOUD_NAME` | building delivery URLs (public) |
+| `ASALA_ADMIN_TOTP_ISSUER` | the name shown in the authenticator app |
 | `ASALA_ADMIN_TOTP_SECRET_KEY` | encrypting the TOTP secrets |
+| `ASALA_ADMIN_SESSION_TTL_MINUTES` | how long a session lasts |
+| `ASALA_ADMIN_MAX_LOGIN_FAILURES` | how many wrong attempts lock an account |
+| `ASALA_ADMIN_LOCKOUT_MINUTES` | how long the lock lasts |
 | `ASALA_ADMIN_BOOTSTRAP_DATABASE_URL` | the owner-only commands |
 | `ASALA_ADMIN_BOOTSTRAP_ALLOWED_DATABASE` | the owner-only commands |
+
+`ASALA_ADMIN_TOKEN` is only needed for the one-off moment when a second
+`super_admin` is created. It is not a setting you keep.
 
 See `backend/.env.example` for the full list with placeholders.
