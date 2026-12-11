@@ -51,13 +51,17 @@ export function buildSearch(filters: Partial<Filters>): string {
   return text ? `?${text}` : '';
 }
 
-export type Route = { name: 'home' } | { name: 'product'; slug: string } | { name: 'checkout' } | { name: 'orderConfirmation' } | { name: 'notFound' };
+export type Route = { name: 'home' } | { name: 'product'; slug: string } | { name: 'checkout' } | { name: 'orderConfirmation' } | { name: 'admin' } | { name: 'notFound' };
+
+/** The admin area. The path is not a secret; the session token is what protects it. */
+export const ADMIN_PATH = '/tfo331094';
 
 export function matchRoute(pathname: string): Route {
   const path = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
   if (path === '' || path === '/') return { name: 'home' };
   if (path === '/checkout') return { name: 'checkout' };
   if (path === '/order-confirmation') return { name: 'orderConfirmation' };
+  if (path === ADMIN_PATH) return { name: 'admin' };
   const match = /^\/products\/([^/]+)$/.exec(path);
   if (match) {
     let slug = '';
