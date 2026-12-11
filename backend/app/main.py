@@ -1,6 +1,8 @@
 from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.admin.images_router import router as admin_images_router
+from app.admin.limits import AdminBodySizeLimitMiddleware
 from app.admin.router import router as admin_auth_router
 from app.catalog.router import router as catalog_router
 from app.checkout.limits import BodySizeLimitMiddleware
@@ -20,6 +22,7 @@ app = FastAPI(
 
 # Added first = inner. The CORS middleware is added last so it is outermost and also decorates error answers.
 app.add_middleware(BodySizeLimitMiddleware)
+app.add_middleware(AdminBodySizeLimitMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
@@ -33,6 +36,7 @@ app.add_middleware(
 app.include_router(catalog_router)
 app.include_router(checkout_router)
 app.include_router(admin_auth_router)
+app.include_router(admin_images_router)
 register_error_handlers(app)
 
 
