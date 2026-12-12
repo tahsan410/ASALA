@@ -1,0 +1,184 @@
+// The admin API.
+//
+// Every call carries the bearer token in the `Authorization` header. The token
+// is read from the session at the moment of the call (see `currentSessionToken`
+// below), so a sign-in or a sign-out that happens while the page is open is
+// picked up immediately. The token is never put into a URL, a query string or
+// a log line.
+
+import { ApiError } from './apiError.ts';
+import { loadSession } from './adminSession.ts';
+import { API_BASE_URL } from './config.ts';
+import { parseImage, parseImageList, parseStaff, type AdminImage, type AdminImageList, type AdminStaff } from './adminTypes.ts';
+
+export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+
+/** The server refuses a picture above this size; the browser refuses it too. */
+export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+
+/** The same formats the server accepts. */
+export const ACCEPTED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+
+export const ACCEPTED_IMAGE_EXTENSIONS = '.jpg,.jpeg,.png,.webp';
+
+export function acceptedImageType(file: { type?: string; name?: string }): string | null {
+  const type = (file.type || '').toLowerCase();
+  if ((ACCEPTED_IMAGE_TYPES as readonly string[]).includes(type)) return type;
+  const name = (file.name || '').toLowerCase();
+  if (name.endsWith('.jpg') || name.endsWith('.jpeg')) return 'image/jpeg';
+  if (name.endsWith('.png')) return 'image/png';
+  if (name.endsWith('.webp')) return 'image/webp';
+  return null;
+}
+
+/** The size check the browser makes before sending anything. */
+export function checkUploadSize(size: number): string | null {
+  if (size <= 0) return 'ফাইলটি খালি।';
+  if (size > MAX_UPLOAD_BYTES) return 'ছবিটি 10 MiB-এর বেশি হতে পারবে না।';
+  return null;
+}
+
+export function createAdminApi(options: { baseUrl: string; fetchImpl?: FetchLike; token?: () => string | null }) {
+  const { baseUrl } = options;
+  const doFetch: FetchLike = options.fetchImpl ?? ((input, init) => fetch(input, init));
+  const readToken = options.token ?? (() => null);
+
+  async function exchange(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, options: { body?: unknown; form?: FormData } = {}): Promise<unknown> {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    const token = readToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+
+    const init: RequestInit = { method, headers };
+    if (options.form !== undefined) {
+      // The browser sets the multipart boundary itself; Content-Type must stay unset.
+      init.body = options.form;
+    } else if (options.body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(options.body);
+    }
+
+    let response: Response;
+    try {
+      response = await doFetch(`${baseUrl}${path}`, init);
+    } catch {
+      throw new ApiError('network', 'Could not reach the server');
+    }
+
+    let data: unknown = null;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+    if (!response.ok) {
+      const body = typeof data === 'object' && data !== null && !Array.isArray(data) ? (data as Record<string, unknown>) : null;
+      const code = body && typeof body.code === 'string' ? body.code : null;
+      throw new ApiError('http', `The server answered ${response.status}`, response.status, code, body);
+    }
+    return data;
+  }
+
+  return {
+    /** Signs in with e-mail, password and the code from the authenticator app. */
+    async login(email: string, password: string, totpCode: string): Promise<{ token: string; staff: AdminStaff }> {
+      const data = await exchange('POST', '/api/admin/auth/login', { body: { email, password, totpCode } });
+      const raw = (typeof data === 'object' && data !== null ? data : {}) as Record<string, unknown>;
+      const token = typeof raw.token === 'string' ? raw.token : '';
+      const staff = parseStaff(raw.staff);
+      if (!token || !staff) throw new ApiError('parse', 'The server did not send a valid session');
+      return { token, staff };
+    },
+
+    /** Ends the session on the server and drops the token from the browser. */
+    async logout(): Promise<void> {
+      try {
+        await exchange('POST', '/api/admin/auth/logout');
+      } catch {
+        // The token is dropped from the browser anyway.
+      }
+    },
+
+    /** The signed-in staff member. Throws when the token is no longer valid. */
+    async me(): Promise<AdminStaff> {
+      const data = await exchange('GET', '/api/admin/auth/me');
+      const staff = parseStaff(data);
+      if (!staff) throw new ApiError('parse', 'The server did not send a valid staff member');
+      return staff;
+    },
+
+    /**
+     * The products that may get a picture.
+     *
+     * This is the public catalogue list: it is read-only and it holds the
+     * product id that the admin image routes need. The admin API itself has no
+     * product list, and none is added: the catalogue already answers it.
+     */
+    async products(): Promise<{ id: string; slug: string; name: string }[]> {
+      const data = await exchange('GET', '/api/products?limit=200');
+      if (typeof data !== 'object' || data === null) return [];
+      const raw = data as Record<string, unknown>;
+      const items = Array.isArray(raw.items) ? raw.items : [];
+      return items
+        .map((item) => {
+          if (typeof item !== 'object' || item === null) return null;
+          const row = item as Record<string, unknown>;
+          const id = typeof row.id === 'string' ? row.id : '';
+          const slug = typeof row.slug === 'string' ? row.slug : '';
+          const name = typeof row.name === 'string' ? row.name : '';
+          return id && slug ? { id, slug, name } : null;
+        })
+        .filter((product): product is { id: string; slug: string; name: string } => product !== null);
+    },
+
+    async images(productId: string): Promise<AdminImageList> {
+      const data = await exchange('GET', `/api/admin/products/${encodeURIComponent(productId)}/images`);
+      return { items: parseImageList(data) };
+    },
+
+    /** Uploads one picture. The server checks the file again. */
+    async uploadImage(productId: string, file: File, altText: string | null): Promise<AdminImage> {
+      const form = new FormData();
+      form.append('file', file);
+      if (altText && altText.trim() !== '') form.append('altText', altText.trim());
+      const data = await exchange('POST', `/api/admin/products/${encodeURIComponent(productId)}/images`, { form });
+      const image = parseImage(data);
+      if (!image) throw new ApiError('parse', 'The server did not send a valid picture');
+      return image;
+    },
+
+    async updateImage(productId: string, imageId: string, change: { altText?: string | null; sortOrder?: number; isPrimary?: boolean }): Promise<AdminImage> {
+      const body: Record<string, unknown> = {};
+      if (change.altText !== undefined) body.altText = change.altText;
+      if (change.sortOrder !== undefined) body.sortOrder = change.sortOrder;
+      if (change.isPrimary !== undefined) body.isPrimary = change.isPrimary;
+      const data = await exchange('PATCH', `/api/admin/products/${encodeURIComponent(productId)}/images/${encodeURIComponent(imageId)}`, { body });
+      const image = parseImage(data);
+      if (!image) throw new ApiError('parse', 'The server did not send a valid picture');
+      return image;
+    },
+
+    async deleteImage(productId: string, imageId: string): Promise<void> {
+      await exchange('DELETE', `/api/admin/products/${encodeURIComponent(productId)}/images/${encodeURIComponent(imageId)}`);
+    },
+  };
+}
+
+/**
+ * The token of the session that is open right now.
+ *
+ * This is read on every call, not once at load time: the admin signs in and
+ * out while the page is open, and a token that was captured at import time
+ * would be missing or stale.
+ */
+export function currentSessionToken(): string | null {
+  try {
+    return loadSession()?.token ?? null;
+  } catch {
+    // A browser that blocks sessionStorage simply has no session.
+    return null;
+  }
+}
+
+export type AdminApi = ReturnType<typeof createAdminApi>;
+
+export const adminApi: AdminApi = createAdminApi({ baseUrl: API_BASE_URL, token: currentSessionToken });

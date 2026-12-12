@@ -32,6 +32,18 @@ class CheckoutError(Exception):
         self.extra = extra
 
 
+class AdminError(Exception):
+    """An admin request that cannot be accepted. `code` is stable; `message` is short English text
+    without personal data, secrets or internal detail."""
+
+    def __init__(self, code: str, message: str, status_code: int = 400, **extra: Any) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.status_code = status_code
+        self.extra = extra
+
+
 # Long digit runs (phone numbers), TrxID-like tokens and e-mail addresses must never reach a log line.
 _SENSITIVE = re.compile(r"\+?\d[\d\s-]{5,}\d|[\w.+-]+@[\w-]+\.[\w.]+|\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{8,20}\b")
 
@@ -78,6 +90,12 @@ def register_error_handlers(app: FastAPI) -> None:
     async def unavailable(request: Request, exc: ServiceUnavailable) -> JSONResponse:
         logger.error("Service unavailable: %s", _safe_first_line(exc))
         return _unavailable()
+
+    @app.exception_handler(AdminError)
+    async def admin_error(request: Request, exc: AdminError) -> JSONResponse:
+        # Expected business answers (not signed in, not allowed, bad image). Nothing secret is logged.
+        logger.info("Admin request refused: %s", exc.code)
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.message, "code": exc.code, **exc.extra}, headers=NO_STORE)
 
     @app.exception_handler(SQLAlchemyError)
     async def database_error(request: Request, exc: SQLAlchemyError) -> JSONResponse:

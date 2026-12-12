@@ -524,3 +524,151 @@ fieldset.co-card legend { padding: 0 8px; margin-left: -8px; font-size: 17px; fo
   .review-rows dd { max-width: 62%; }
   .co-actions .btn { flex: 1; text-align: center; }
 }
+
+/* ---------------------------------------------------------------- admin area (M5 Gate 2)
+   The admin page uses the same palette as the shop. It is deliberately plain:
+   the owner needs to see the pictures and the buttons, not decoration. */
+
+.admin-app, .admin-login {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 34px 28px 70px;
+}
+
+.admin-login {
+  display: flex;
+  justify-content: center;
+  padding-top: 90px;
+}
+
+.admin-login-card {
+  width: 100%;
+  max-width: 420px;
+  background: var(--warm);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 30px 28px;
+  box-shadow: 0 8px 28px rgba(43, 29, 18, .06);
+}
+
+.admin-title { font-size: 22px; font-weight: 700; color: var(--espresso); }
+.admin-subtitle { margin: 4px 0 22px; color: var(--cocoa); font-size: 14px; }
+
+.admin-field { margin: 0 0 14px; }
+.admin-field label { display: block; font-size: 14px; font-weight: 600; color: var(--espresso); margin-bottom: 6px; }
+.admin-field input {
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--cream);
+  color: var(--espresso);
+  font: inherit;
+}
+.admin-field input:focus { outline: 2px solid var(--terracotta); outline-offset: 1px; background: var(--warm); }
+.admin-field input[type="file"] { padding: 10px 12px; background: var(--cream); }
+
+.admin-error {
+  margin: 12px 0 0;
+  padding: 10px 13px;
+  border-radius: 8px;
+  background: rgba(166, 58, 43, .08);
+  border: 1px solid rgba(166, 58, 43, .28);
+  color: var(--brick);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.admin-empty { color: var(--cocoa); font-size: 14px; padding: 12px 0; }
+
+.admin-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  padding-bottom: 20px;
+  margin-bottom: 24px;
+  border-bottom: 1px solid var(--line);
+}
+.admin-header .admin-subtitle { margin-bottom: 0; }
+
+.admin-primary { width: 100%; margin-top: 6px; }
+.admin-small { padding: 8px 14px; font-size: 13px; border-radius: 6px; }
+.admin-danger { background: transparent; color: var(--brick); border-color: var(--brick); }
+.admin-danger:hover { background: var(--brick); border-color: var(--brick); color: #fff; }
+
+.admin-products { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 30px; align-items: start; }
+
+.admin-product-list {
+  background: var(--warm);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+}
+.admin-product-list ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 560px; overflow-y: auto; }
+.admin-product-button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+}
+.admin-product-button:hover { background: var(--sand); }
+.admin-product-button.is-selected { background: var(--sand); border-color: var(--line); }
+.admin-product-name { display: block; font-size: 14px; font-weight: 600; color: var(--espresso); }
+.admin-product-slug { display: block; font-size: 12px; color: var(--cocoa); }
+
+.admin-upload {
+  background: var(--warm);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 18px;
+  margin-bottom: 22px;
+}
+
+.admin-image-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.admin-image {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 16px;
+  padding: 14px;
+  background: var(--warm);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.admin-image.is-primary { border-color: var(--honey); box-shadow: 0 0 0 1px var(--honey); }
+
+.admin-image-thumb {
+  width: 120px;
+  height: 120px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--sand);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.admin-image-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.admin-image-none { font-size: 12px; color: var(--cocoa); }
+
+.admin-image-body { display: flex; flex-direction: column; gap: 12px; justify-content: center; }
+.admin-image-alt input {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--cream);
+  color: var(--espresso);
+  font: inherit;
+}
+.admin-image-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.admin-working { font-size: 13px; color: var(--cocoa); }
+
+@media (max-width: 860px) {
+  .admin-app, .admin-login { padding: 22px 16px 50px; }
+  .admin-products { grid-template-columns: minmax(0, 1fr); }
+  .admin-product-list ul { max-height: 260px; }
+  .admin-image { grid-template-columns: minmax(0, 1fr); }
+  .admin-image-thumb { width: 100%; height: 180px; }
+}

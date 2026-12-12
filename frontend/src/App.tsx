@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { AdminApp } from './components/admin/AdminApp';
 import { Announcement } from './components/Announcement';
 import { CartDrawer, FloatingCart } from './components/CartUi';
 import { Categories, ProductGrid } from './components/Catalog';
@@ -24,6 +25,15 @@ function Storefront() {
     if (route.name === 'home' && filters.q.trim() === '' && value.trim() !== '') scrollToId('products');
     setFilters({ q: value });
   };
+
+  // The admin area is its own page: it shows no shop header, cart or footer.
+  if (route.name === 'admin') {
+    return (
+      <main id="admin-content">
+        <AdminApp />
+      </main>
+    );
+  }
 
   return (
     <>

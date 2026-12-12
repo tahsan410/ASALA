@@ -4,3 +4,13 @@ pydantic-settings>=2.6,<3
 sqlalchemy>=2.0,<3
 psycopg[binary]>=3.2.3,<4
 alembic>=1.13,<2
+# Admin login (M5): Argon2id password hashing, TOTP second factor, and the
+# server-side key that encrypts the TOTP secret at rest.
+argon2-cffi>=23.1,<26
+pyotp>=2.9,<3
+cryptography>=43,<46
+# Reading an uploaded image's type and size (multipart uploads need this).
+python-multipart>=0.0.20,<1
+# Cloudinary upload and delete, and the image validation that runs before them.
+cloudinary>=1.41,<2
+pillow>=11.3,<14

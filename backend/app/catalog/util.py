@@ -12,7 +12,7 @@ MAX_TERM_CHARS = 50
 
 _CLOUD_NAME = re.compile(r"^[a-z0-9_-]{2,64}$")
 # Letters, digits, "_" and "-" with "/" or "." between parts. No "..", no leading "/".
-_PUBLIC_ID = re.compile(r"^[A-Za-z0-9_-]+(?:[./][A-Za-z0-9_-]+)*$")
+PUBLIC_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]+(?:[./][A-Za-z0-9_-]+)*$")
 
 
 def clean_search_text(raw: str | None) -> str | None:
@@ -59,7 +59,7 @@ def cloudinary_image_url(cloud_name: str | None, public_id: str | None, width: i
     """Build a delivery URL from a Cloudinary public ID. The database stores only the ID, never a URL."""
     if not cloud_name or not public_id:
         return None
-    if not _CLOUD_NAME.match(cloud_name) or not _PUBLIC_ID.match(public_id):
+    if not _CLOUD_NAME.match(cloud_name) or not PUBLIC_ID_PATTERN.match(public_id):
         return None
     width = max(1, min(int(width), 4000))
     return f"https://res.cloudinary.com/{cloud_name}/image/upload/f_auto,q_auto,w_{width}/{quote(public_id, safe='/')}"

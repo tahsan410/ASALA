@@ -27,6 +27,17 @@ Status: written against `docs/DB_SCHEMA.md` Revision 5.2. **No migration has bee
 3. Only after you have reviewed it: create a **scratch Neon branch**, put its **direct** connection string (no `-pooler` in the host) in your local `.env` as `ASALA_MIGRATION_DATABASE_URL`, then `.\.venv\Scripts\python -m alembic upgrade head`. Migrations refuse to run without that variable or with a pooled host.
 4. Never run a migration on the production branch before it has passed on a scratch branch.
 
+## M5 (admin sign-in and pictures) added no migration
+
+The admin area of milestone 5 uses tables that already existed: `staff_users`, `staff_mfa_credentials`,
+`auth_sessions`, `staff_user_roles`, `audit_logs` and `product_images`. The role codes `super_admin` and
+`admin` were already seeded by `0003_reference_data`.
+
+Nothing in `migrations/versions/` was changed and `migrations/snapshots/v0001/` was not touched, so
+`alembic upgrade head --sql` still produces the same SQL as before M5. The offline migration tests
+(`tests/test_migrations.py`) check that the history is one linear chain ending at the expected head, and
+they still pass.
+
 ## Future migrations
 
 `alembic revision --autogenerate -m "..."` compares the database with the current models. Review every generated file. Leave `snapshots/v0001` alone. When a later migration intentionally changes the models, update or remove `test_snapshot_ddl_equals_the_reviewed_models`.
