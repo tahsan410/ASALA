@@ -3,12 +3,14 @@
 // What it does: shows the pictures, takes a new one, changes the text and the
 // order, makes one the main picture and removes one.
 //
-// The server checks every file again. The checks here are a courtesy, so the
-// visitor does not wait for a round trip to learn that a file is an SVG.
+// A picture the visitor picks is turned into a PNG or a WEBP by the browser
+// first, so no format has to be converted by hand. The server checks the
+// result again, so the checks here are a courtesy: the visitor does not wait
+// for a round trip to learn that a file cannot be used.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toApiError } from '../../lib/apiError.ts';
-import { ACCEPTED_IMAGE_EXTENSIONS, acceptedImageType, checkUploadSize } from '../../lib/adminApi.ts';
+import { browserImageTools, normalizeImage, type ImageTools } from '../../lib/imageNormalize.ts';
 import type { AdminImage } from '../../lib/adminTypes.ts';
 
 export type AdminImageManagerProps = {
@@ -25,6 +27,9 @@ export function AdminImageManager({ productId, images, onUpload, onUpdate, onDel
   const [altText, setAltText] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const [working, setWorking] = useState<string | null>(null);
+
+  // The browser parts are injected, so the rules can be tested without a browser.
+  const imageTools = useMemo<ImageTools>(() => browserImageTools(), []);
 
   useEffect(() => {
     setAltText('');
@@ -51,18 +56,18 @@ export function AdminImageManager({ productId, images, onUpload, onUpdate, onDel
 
   const handleFile = async (file: File | null) => {
     if (!file) return;
-    const type = acceptedImageType(file);
-    if (!type) {
-      setProblem('শুধু JPEG, PNG বা WEBP ছবি দেওয়া যাবে। SVG দেওয়া যাবে না।');
-      return;
-    }
-    const tooBig = checkUploadSize(file.size);
-    if (tooBig) {
-      setProblem(tooBig);
-      return;
-    }
+    setProblem(null);
     await run('upload', async () => {
-      await onUpload(file, altText.trim() === '' ? null : altText.trim());
+      // The browser decodes the picture and writes it out as a PNG or a WEBP.
+      // A file name or a MIME type is never trusted: the picture is used only
+      // because the browser really decoded it. An SVG is drawn as a picture and
+      // is written out as a PNG, so no script inside it ever runs.
+      const result = await normalizeImage(file, imageTools);
+      if (!result.ok) {
+        setProblem(result.problem.message);
+        return;
+      }
+      await onUpload(result.image.file, altText.trim() === '' ? null : altText.trim());
       setAltText('');
       if (fileInput.current) fileInput.current.value = '';
     });
@@ -95,7 +100,7 @@ export function AdminImageManager({ productId, images, onUpload, onUpdate, onDel
             id="admin-file"
             ref={fileInput}
             type="file"
-            accept={ACCEPTED_IMAGE_EXTENSIONS}
+            accept="image/*"
             onChange={(event) => {
               void handleFile(event.target.files?.[0] ?? null);
             }}
