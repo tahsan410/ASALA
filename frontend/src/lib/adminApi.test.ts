@@ -67,6 +67,37 @@ test('a sign-in answer without a token is refused', async () => {
   await assert.rejects(() => api.login('owner@example.com', 'secret', '123456'));
 });
 
+test('the product list asks for a limit the catalogue accepts', async () => {
+  // The catalogue refuses a limit above 100 with a 422, so the admin area must
+  // never ask for more than that.
+  const calls: Call[] = [];
+  const api = client(() => json({ items: [], total: 0, limit: 100, offset: 0 }), 'tok-123', calls);
+  await api.products();
+
+  const requested = new URL(calls[0].url, 'http://x').searchParams.get('limit');
+  assert.equal(requested, '100');
+  assert.ok(Number(requested) <= 100, `the catalogue accepts a limit of 100 at most, not ${requested}`);
+});
+
+test('the products that come back are read from the catalogue names', async () => {
+  const api = client(() =>
+    json({
+      items: [
+        { id: 'p1', slug: 'tea', name: 'চা', extra: 'ignored' },
+        { id: 'p2', slug: 'oil', name: 'তেল' },
+      ],
+      total: 2,
+      limit: 100,
+      offset: 0,
+    }),
+  );
+  const products = await api.products();
+  assert.deepEqual(products, [
+    { id: 'p1', slug: 'tea', name: 'চা' },
+    { id: 'p2', slug: 'oil', name: 'তেল' },
+  ]);
+});
+
 test('a picture is sent as multipart and the file name is not in the url', async () => {
   const calls: Call[] = [];
   const api = client(

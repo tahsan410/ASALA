@@ -114,7 +114,7 @@ export function createAdminApi(options: { baseUrl: string; fetchImpl?: FetchLike
      * product list, and none is added: the catalogue already answers it.
      */
     async products(): Promise<{ id: string; slug: string; name: string }[]> {
-      const data = await exchange('GET', '/api/products?limit=200');
+      const data = await exchange('GET', '/api/products?limit=100');
       if (typeof data !== 'object' || data === null) return [];
       const raw = data as Record<string, unknown>;
       const items = Array.isArray(raw.items) ? raw.items : [];
