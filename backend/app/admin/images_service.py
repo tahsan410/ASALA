@@ -90,7 +90,13 @@ def list_images(session: Session, product_id: uuid.UUID, cloud_name: str | None)
 
 
 def _demote_other_primaries(session: Session, product_id: uuid.UUID, keep_id: uuid.UUID) -> None:
-    """Only one image may be the primary one (uq_product_images_one_primary)."""
+    """Only one image may be the primary one (uq_product_images_one_primary).
+
+    The demotion is written to the database before the new primary image is
+    marked, because the unique index is checked after every statement. If both
+    changes were written at once, the promotion would be applied first and the
+    index would refuse it.
+    """
     others = session.scalars(
         select(ProductImage).where(
             ProductImage.product_id == product_id,
@@ -100,6 +106,8 @@ def _demote_other_primaries(session: Session, product_id: uuid.UUID, keep_id: uu
     ).all()
     for row in others:
         row.is_primary = False
+    if others:
+        session.flush()
 
 
 def _record_failed_compensation(
