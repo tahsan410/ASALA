@@ -1,25 +1,30 @@
 """Who is calling, and may they do it.
 
 `get_current_staff` resolves the bearer token to a staff member (401 when the
-token is missing, unknown, expired, revoked, or the account is disabled).
-`require_admin_roles` additionally checks the role codes (403 when the staff
-member does not have one of the allowed roles).
+token is missing, unknown, expired, revoked, or the account is not active).
+`require_permission` then checks the permission the route needs (403 when the
+staff member does not hold it).
 
-The role codes are the ones already seeded by migration 0003: `super_admin` and
-`admin` have full access; the other codes are not used yet, because the
-permission matrix is still open (docs/MVP_SCOPE.md 5).
+The access is decided by the explicit grants in `staff_permissions`, never by a
+role bundle. The Owner (the one row of `asala_owner_holder`) holds every
+permission, but still needs a live session: the bypass is not a way around
+authentication.
 """
+from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import Depends, Header
 from sqlalchemy.orm import Session
 
 from app.admin import service
+from app.admin import rbac
+from app.admin.permissions import PERMISSION_CODES
 from app.admin.service import AccountLocked, LoginError
 from app.deps import get_write_session
 from app.errors import AdminError
 
-# The role codes that may write (Option B: no separate permission matrix).
+# Kept for the M5 history and for the Owner-only boundary. A route that needs
+# a specific permission uses `require_permission` instead.
 ADMIN_ROLE_CODES = frozenset({"super_admin", "admin"})
 
 WriteSession = Annotated[Session, Depends(get_write_session)]
@@ -49,19 +54,58 @@ def get_current_staff(
     if found is None:
         raise AdminError("unauthenticated", "Sign in first.", 401)
 
-    staff, _auth_session, roles = found
+    staff, _auth_session, roles, _permissions = found
     return staff, roles
 
 
 def require_admin_roles(
     staff_and_roles: Annotated[tuple[service.StaffUser, set[str]], Depends(get_current_staff)],
 ) -> tuple[service.StaffUser, set[str]]:
-    """The signed-in staff member, but only when they hold an admin role."""
+    """The signed-in staff member, but only when they hold an admin role.
+
+    This is the coarse M5 check. New routes use `require_permission`.
+    """
     staff, roles = staff_and_roles
     if not (roles & ADMIN_ROLE_CODES):
         raise AdminError("forbidden", "This account may not change the shop.", 403)
     return staff, roles
 
 
+def require_permission(code: str) -> Callable[..., service.StaffUser]:
+    """A dependency factory: the signed-in staff member, but only with this permission.
+
+    The code is a literal in the source file, never a value that came in with
+    the request. An unknown code is refused at import time, so a typo cannot
+    become an open door.
+    """
+    if code not in PERMISSION_CODES:
+        raise ValueError(f"Unknown permission code: {code}")
+
+    def dependency(
+        session: WriteSession,
+        staff_and_roles: Annotated[tuple[service.StaffUser, set[str]], Depends(get_current_staff)],
+    ) -> service.StaffUser:
+        staff, _roles = staff_and_roles
+        if not rbac.has_permission(session, staff.id, code):
+            raise AdminError("forbidden", "This account may not do this.", 403)
+        return staff
+
+    return dependency
+
+
+def require_owner_account(
+    session: WriteSession,
+    staff_and_roles: Annotated[tuple[service.StaffUser, set[str]], Depends(get_current_staff)],
+) -> service.StaffUser:
+    """The signed-in staff member, but only when they are the designated Owner.
+
+    Until an Owner is designated, this refuses everyone with a 403.
+    """
+    staff, _roles = staff_and_roles
+    rbac.require_owner(session, staff.id)
+    return staff
+
+
 CurrentStaff = Annotated[tuple[service.StaffUser, set[str]], Depends(get_current_staff)]
 AdminStaff = Annotated[tuple[service.StaffUser, set[str]], Depends(require_admin_roles)]
+OwnerStaff = Annotated[service.StaffUser, Depends(require_owner_account)]

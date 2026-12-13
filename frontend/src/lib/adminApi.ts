@@ -9,7 +9,8 @@
 import { ApiError } from './apiError.ts';
 import { loadSession } from './adminSession.ts';
 import { API_BASE_URL } from './config.ts';
-import { parseImage, parseImageList, parseStaff, type AdminImage, type AdminImageList, type AdminStaff } from './adminTypes.ts';
+import { parseImage, parseImageList, parseStaff, parseStaffList, parseStaffMember, parsePermissionUpdate, type AdminImage, type AdminImageList, type AdminStaff, type AdminStaffList, type AdminStaffMember, type AdminPermissionUpdate } from './adminTypes.ts';
+import { parsePermissionCatalogue, type PermissionCatalogue } from './adminPermissions.ts';
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -43,7 +44,7 @@ export function createAdminApi(options: { baseUrl: string; fetchImpl?: FetchLike
   const doFetch: FetchLike = options.fetchImpl ?? ((input, init) => fetch(input, init));
   const readToken = options.token ?? (() => null);
 
-  async function exchange(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, options: { body?: unknown; form?: FormData } = {}): Promise<unknown> {
+  async function exchange(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, options: { body?: unknown; form?: FormData } = {}): Promise<unknown> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     const token = readToken();
     if (token) headers.Authorization = `Bearer ${token}`;
@@ -159,6 +160,56 @@ export function createAdminApi(options: { baseUrl: string; fetchImpl?: FetchLike
 
     async deleteImage(productId: string, imageId: string): Promise<void> {
       await exchange('DELETE', `/api/admin/products/${encodeURIComponent(productId)}/images/${encodeURIComponent(imageId)}`);
+    },
+
+    // ---- the staff area (Owner only) ------------------------------------------------------
+
+    /** Every staff member and the permissions they hold. */
+    async staff(): Promise<AdminStaffList> {
+      const data = await exchange('GET', '/api/admin/staff');
+      return parseStaffList(data);
+    },
+
+    /** The permission catalogue and the convenience groups. */
+    async permissions(): Promise<PermissionCatalogue> {
+      const data = await exchange('GET', '/api/admin/staff/permissions');
+      return parsePermissionCatalogue(data);
+    },
+
+    /** Creates one Admin or Staff account. The password is not set here. */
+    async createStaff(input: { email: string; fullName: string; permissions: string[] }): Promise<AdminStaffMember> {
+      const data = await exchange('POST', '/api/admin/staff', { body: input });
+      const member = parseStaffMember(data);
+      if (!member) throw new ApiError('parse', 'The server did not send a valid staff member');
+      return member;
+    },
+
+    /** Replaces the whole permission set of one account. */
+    async setStaffPermissions(staffId: string, permissions: string[]): Promise<AdminPermissionUpdate> {
+      const data = await exchange('PUT', `/api/admin/staff/${encodeURIComponent(staffId)}/permissions`, {
+        body: { permissions },
+      });
+      return parsePermissionUpdate(data);
+    },
+
+    /** Suspends one account. It cannot sign in while it is suspended. */
+    async suspendStaff(staffId: string, reason: string): Promise<AdminStaffMember> {
+      const data = await exchange('POST', `/api/admin/staff/${encodeURIComponent(staffId)}/suspend`, {
+        body: { reason },
+      });
+      const member = parseStaffMember(data);
+      if (!member) throw new ApiError('parse', 'The server did not send a valid staff member');
+      return member;
+    },
+
+    /** Lifts the suspension of one account. */
+    async reactivateStaff(staffId: string, reason: string): Promise<AdminStaffMember> {
+      const data = await exchange('POST', `/api/admin/staff/${encodeURIComponent(staffId)}/reactivate`, {
+        body: { reason },
+      });
+      const member = parseStaffMember(data);
+      if (!member) throw new ApiError('parse', 'The server did not send a valid staff member');
+      return member;
     },
   };
 }

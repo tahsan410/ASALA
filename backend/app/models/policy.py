@@ -76,4 +76,7 @@ CASCADE_FOREIGN_KEYS = (
     ("role_permissions", "permission_id"),
     ("staff_user_roles", "staff_user_id"),
     ("staff_user_roles", "role_id"),
+    # The explicit per-staff grants are a plain join table: a grant cannot
+    # outlive the account it was granted to.
+    ("staff_permissions", "staff_user_id"),
 )

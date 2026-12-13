@@ -16,7 +16,10 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import ArchivableMixin, Base, CreatedAtMixin, TimestampMixin, fk, one_of, uuid_pk
 
 CUSTOMER_STATUSES = ("active", "blocked", "erased")
-STAFF_STATUSES = ("active", "disabled")
+# "suspended" was added in migration 0004_rbac: a suspended staff member keeps
+# the account but may not sign in. It is the same effect as "disabled", but the
+# reason is different and the Owner can lift it again.
+STAFF_STATUSES = ("active", "suspended", "disabled")
 
 
 class Customer(TimestampMixin, Base):
@@ -130,6 +133,51 @@ class StaffUserRole(Base):
         ForeignKey("staff_users.id", ondelete="CASCADE"), primary_key=True
     )
     role_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True)
+
+
+class StaffPermission(Base):
+    """One explicit permission, granted to one staff member.
+
+    This is where the access is actually decided. `role_permissions` only says
+    which permissions a role carries; the access that counts is what is written
+    here, for one named account.
+
+    `permission_id` is ON DELETE RESTRICT: a permission that is in use cannot be
+    deleted, so a granted access can never disappear silently.
+    """
+
+    __tablename__ = "staff_permissions"
+    staff_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("staff_users.id", ondelete="CASCADE"), primary_key=True
+    )
+    permission_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("permissions.id", ondelete="RESTRICT"), primary_key=True
+    )
+    granted_by_staff_id: Mapped[uuid.UUID | None] = fk("staff_users.id", nullable=True)
+    granted_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class OwnerHolder(Base):
+    """The one row that names the Owner.
+
+    There is exactly one Owner, so the table holds exactly one row: `id` is a
+    constant with a CHECK, so a second row cannot be inserted. The Owner is
+    named by a row and not by a role code, which is why a second `super_admin`
+    can never become the Owner.
+
+    The row is written by the `designate_owner` command, never by a migration
+    and never by a web endpoint.
+    """
+
+    __tablename__ = "asala_owner_holder"
+    id: Mapped[bool] = mapped_column(primary_key=True, server_default=text("true"), default=True)
+    staff_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("staff_users.id", ondelete="RESTRICT"), unique=True, nullable=False
+    )
+    designated_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    designated_by_staff_id: Mapped[uuid.UUID | None] = fk("staff_users.id", nullable=True)
+
+    __table_args__ = (CheckConstraint("id", name="single_row"),)
 
 
 class StaffMfaCredential(Base):

@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.admin.images_router import router as admin_images_router
 from app.admin.limits import AdminBodySizeLimitMiddleware
 from app.admin.router import router as admin_auth_router
+from app.admin.staff_router import router as admin_staff_router
 from app.catalog.router import router as catalog_router
 from app.checkout.limits import BodySizeLimitMiddleware
 from app.checkout.router import router as checkout_router
@@ -37,6 +38,7 @@ app.include_router(catalog_router)
 app.include_router(checkout_router)
 app.include_router(admin_auth_router)
 app.include_router(admin_images_router)
+app.include_router(admin_staff_router)
 register_error_handlers(app)
 
 

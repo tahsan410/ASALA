@@ -31,6 +31,10 @@ jobs:
     env:
       ASALA_MIGRATION_DATABASE_URL: postgresql://asala_ci@localhost:5432/asala_ci
       ASALA_TEST_DATABASE_URL: postgresql://asala_ci@localhost:5432/asala_ci
+      # The migration safety gate (backend/migrations/guard.py): the exact
+      # database a migration may touch. The CI database is local and
+      # disposable, so it needs no authorization.
+      ASALA_MIGRATION_ALLOWED_DATABASE: asala_ci
 
     defaults:
       run:

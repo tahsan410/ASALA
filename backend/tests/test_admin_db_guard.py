@@ -42,7 +42,9 @@ def test_it_refuses_a_production_environment(monkeypatch):
 
 
 def test_it_refuses_a_neon_host(monkeypatch):
-    _configure(monkeypatch, url="postgresql://u:p@ep-floral-heart-b3bbirv7.c-4.ap-southeast-1.aws.neon.tech/neondb")
+    # A synthetic Neon host: the real production host must never appear in the
+    # repository. The test only needs a host that the guard treats as Neon.
+    _configure(monkeypatch, url="postgresql://u:p@ep-production-fixture0000.c-4.ap-southeast-1.aws.neon.tech/neondb")
     with pytest.raises(UnsafeDatabaseTarget) as info:
         configured_target()
     assert "Neon" in str(info.value)

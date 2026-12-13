@@ -10,6 +10,27 @@ export type AdminStaff = {
   email: string;
   fullName: string;
   roleCodes: string[];
+  /** The permission codes this account may use. The Owner has all of them. */
+  permissions: string[];
+  /** True for the one designated Owner. */
+  isOwner: boolean;
+};
+
+/** One staff member as the Owner sees them in the staff manager. */
+export type AdminStaffMember = AdminStaff & {
+  status: string;
+  createdAt: string | null;
+  lastLoginAt: string | null;
+};
+
+export type AdminStaffList = { items: AdminStaffMember[] };
+
+/** The answer of the permission replacement. */
+export type AdminPermissionUpdate = {
+  staffId: string;
+  permissions: string[];
+  added: string[];
+  removed: string[];
 };
 
 export type AdminImage = {
@@ -61,11 +82,48 @@ export function parseStaff(data: unknown): AdminStaff | null {
   const email = asString(raw.email);
   if (!id || !email) return null;
   const roleCodes = Array.isArray(raw.roleCodes) ? raw.roleCodes.filter((code): code is string => typeof code === 'string') : [];
+  const permissions = Array.isArray(raw.permissions) ? raw.permissions.filter((code): code is string => typeof code === 'string') : [];
   return {
     id,
     email,
     fullName: asString(raw.fullName),
     roleCodes,
+    permissions,
+    isOwner: asBoolean(raw.isOwner),
+  };
+}
+
+export function parseStaffMember(data: unknown): AdminStaffMember | null {
+  const staff = parseStaff(data);
+  if (!staff) return null;
+  if (typeof data !== 'object' || data === null) return null;
+  const raw = data as Record<string, unknown>;
+  return {
+    ...staff,
+    status: asString(raw.status, 'active'),
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : null,
+    lastLoginAt: typeof raw.lastLoginAt === 'string' ? raw.lastLoginAt : null,
+  };
+}
+
+export function parseStaffList(data: unknown): AdminStaffList {
+  if (typeof data !== 'object' || data === null) return { items: [] };
+  const raw = data as Record<string, unknown>;
+  if (!Array.isArray(raw.items)) return { items: [] };
+  return { items: raw.items.map(parseStaffMember).filter((item): item is AdminStaffMember => item !== null) };
+}
+
+export function parsePermissionUpdate(data: unknown): AdminPermissionUpdate {
+  const empty: AdminPermissionUpdate = { staffId: '', permissions: [], added: [], removed: [] };
+  if (typeof data !== 'object' || data === null) return empty;
+  const raw = data as Record<string, unknown>;
+  const list = (value: unknown): string[] =>
+    Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+  return {
+    staffId: asString(raw.staffId),
+    permissions: list(raw.permissions),
+    added: list(raw.added),
+    removed: list(raw.removed),
   };
 }
 

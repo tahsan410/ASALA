@@ -46,22 +46,30 @@ class FakeRole:
 
 
 class FakeSession:
-    def __init__(self, staff_exists=False, roles=("super_admin",)):
+    def __init__(self, staff_exists=False, roles=("super_admin",), super_admin_exists=False):
         self.staff_exists = staff_exists
         self.roles = list(roles)
+        # True when somebody already holds the super_admin role. A fresh
+        # database has none, which is the only case the bootstrap allows.
+        self.super_admin_exists = super_admin_exists
         self.added = []
         self.committed = 0
         self._staff_checked = False
+        self._scalar_calls = 0
 
     def scalar(self, *args, **kwargs):
-        # The first scalar call checks for an existing staff member; the second
-        # looks the role up.
-        if not self._staff_checked:
-            self._staff_checked = True
+        # The scalar calls come in a fixed order:
+        #   1. is there already a staff member?
+        #   2. the super_admin role row
+        #   3. does anybody already hold the super_admin role?
+        self._scalar_calls += 1
+        if self._scalar_calls == 1:
             return uuid.uuid4() if self.staff_exists else None
-        for code in self.roles:
-            return FakeRole(code)
-        return None
+        if self._scalar_calls == 2:
+            for code in self.roles:
+                return FakeRole(code)
+            return None
+        return uuid.uuid4() if self.super_admin_exists else None
 
     def get(self, model, key):
         for row in self.added:
@@ -90,6 +98,16 @@ def test_the_bootstrap_refuses_when_a_staff_account_exists():
     with pytest.raises(RuntimeError) as info:
         bootstrap.bootstrap(session, email="owner@example.com", full_name="Owner", password="a long enough password")
     assert "already exists" in str(info.value)
+
+
+def test_the_bootstrap_refuses_when_a_super_admin_already_exists():
+    """There is exactly one Super Admin, and it is the designated Owner."""
+    session = FakeSession(super_admin_exists=True)
+    with pytest.raises(RuntimeError) as info:
+        bootstrap.bootstrap(session, email="owner@example.com", full_name="Owner", password="a long enough password")
+    assert "only one Super Admin" in str(info.value)
+    # Nothing was written.
+    assert session.added == []
 
 
 def test_the_bootstrap_creates_the_staff_the_secret_and_the_role():

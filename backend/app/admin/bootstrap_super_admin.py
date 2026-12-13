@@ -78,7 +78,20 @@ def bootstrap(session: Session, *, email: str, full_name: str, password: str) ->
             "Use 'python -m app.admin.create_admin' for additional accounts."
         )
 
-    role = session.scalar(select(Role).where(Role.code == SUPER_ADMIN_ROLE))
+    # There is exactly one Super Admin in ASALA. The bootstrap may not make a
+    # second one, whatever the database holds.
+    super_admin_role = session.scalar(select(Role).where(Role.code == SUPER_ADMIN_ROLE))
+    if super_admin_role is not None:
+        already = session.scalar(
+            select(StaffUserRole.staff_user_id).where(StaffUserRole.role_id == super_admin_role.id).limit(1)
+        )
+        if already is not None:
+            raise RuntimeError(
+                "A super_admin already exists. There is only one Super Admin in ASALA: the "
+                "designated Owner. Use 'python -m app.admin.designate_owner <email>' instead."
+            )
+
+    role = super_admin_role
     if role is None:
         raise RuntimeError(
             "The role 'super_admin' is not in the database. Run the migrations first."

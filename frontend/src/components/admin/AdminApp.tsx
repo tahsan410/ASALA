@@ -7,11 +7,23 @@
 import { useCallback, useEffect, useState } from 'react';
 import { adminApi } from '../../lib/adminApi.ts';
 import { clearSession, loadSession, saveSession } from '../../lib/adminSession.ts';
-import { hasAdminRole, type AdminImage } from '../../lib/adminTypes.ts';
+import { hasAdminRole, type AdminImage, type AdminStaffMember } from '../../lib/adminTypes.ts';
+import { canManageStaff, type PermissionCatalogue } from '../../lib/adminPermissions.ts';
 import { AdminLogin } from './AdminLogin.tsx';
 import { AdminProducts } from './AdminProducts.tsx';
+import { AdminStaffManager } from './AdminStaffManager.tsx';
 
-type Session = { token: string; staff: { id: string; email: string; fullName: string; roleCodes: string[] } };
+type Session = {
+  token: string;
+  staff: {
+    id: string;
+    email: string;
+    fullName: string;
+    roleCodes: string[];
+    permissions: string[];
+    isOwner: boolean;
+  };
+};
 
 export function AdminApp() {
   const [session, setSession] = useState<Session | null>(() => loadSession());
@@ -22,6 +34,12 @@ export function AdminApp() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [images, setImages] = useState<AdminImage[]>([]);
   const [imagesLoading, setImagesLoading] = useState(false);
+
+  // The staff area. Only the Owner may open it, so the tab is hidden from
+  // everybody else and the server refuses it in any case.
+  const [tab, setTab] = useState<'products' | 'staff'>('products');
+  const [staffMembers, setStaffMembers] = useState<AdminStaffMember[]>([]);
+  const [catalogue, setCatalogue] = useState<PermissionCatalogue | null>(null);
 
   const token = session?.token ?? null;
 
@@ -91,6 +109,20 @@ export function AdminApp() {
     }
   };
 
+  const loadStaff = useCallback(async () => {
+    const client = adminApi;
+    const [list, permissions] = await Promise.all([client.staff(), client.permissions()]);
+    setStaffMembers(list.items);
+    setCatalogue(permissions);
+  }, []);
+
+  const owner = session?.staff ? canManageStaff(session.staff) : false;
+
+  useEffect(() => {
+    if (!token || !owner) return;
+    void loadStaff().catch(() => setStaffMembers([]));
+  }, [token, owner, loadStaff]);
+
   const handleLogout = async () => {
     await adminApi.logout();
     clearSession();
@@ -118,25 +150,68 @@ export function AdminApp() {
         </button>
       </header>
 
-      <AdminProducts
-        products={products}
-        selectedId={selectedId}
-        images={images}
-        imagesLoading={imagesLoading}
-        onSelect={setSelectedId}
-        onUpload={async (productId, file, altText) => {
-          await adminApi.uploadImage(productId, file, altText);
-          await loadImages(productId);
-        }}
-        onUpdate={async (productId, imageId, change) => {
-          await adminApi.updateImage(productId, imageId, change);
-          await loadImages(productId);
-        }}
-        onDelete={async (productId, imageId) => {
-          await adminApi.deleteImage(productId, imageId);
-          await loadImages(productId);
-        }}
-      />
+      <nav className="admin-tabs">
+        <button
+          type="button"
+          className={'admin-tab' + (tab === 'products' ? ' is-active' : '')}
+          onClick={() => setTab('products')}
+        >
+          পণ্য
+        </button>
+        {owner ? (
+          <button
+            type="button"
+            className={'admin-tab' + (tab === 'staff' ? ' is-active' : '')}
+            onClick={() => setTab('staff')}
+          >
+            স্টাফ
+          </button>
+        ) : null}
+      </nav>
+
+      {tab === 'staff' && owner ? (
+        <AdminStaffManager
+          staff={staffMembers}
+          catalogue={catalogue}
+          busy={busy}
+          onCreate={async (input) => {
+            await adminApi.createStaff(input);
+            await loadStaff();
+          }}
+          onSetPermissions={async (staffId, permissions) => {
+            await adminApi.setStaffPermissions(staffId, permissions);
+            await loadStaff();
+          }}
+          onSuspend={async (staffId, reason) => {
+            await adminApi.suspendStaff(staffId, reason);
+            await loadStaff();
+          }}
+          onReactivate={async (staffId, reason) => {
+            await adminApi.reactivateStaff(staffId, reason);
+            await loadStaff();
+          }}
+        />
+      ) : (
+        <AdminProducts
+          products={products}
+          selectedId={selectedId}
+          images={images}
+          imagesLoading={imagesLoading}
+          onSelect={setSelectedId}
+          onUpload={async (productId, file, altText) => {
+            await adminApi.uploadImage(productId, file, altText);
+            await loadImages(productId);
+          }}
+          onUpdate={async (productId, imageId, change) => {
+            await adminApi.updateImage(productId, imageId, change);
+            await loadImages(productId);
+          }}
+          onDelete={async (productId, imageId) => {
+            await adminApi.deleteImage(productId, imageId);
+            await loadImages(productId);
+          }}
+        />
+      )}
     </div>
   );
 }

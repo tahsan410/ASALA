@@ -1,16 +1,18 @@
 """Admin product-image endpoints.
 
-Every route needs a signed-in staff member with the role `super_admin` or
-`admin`. There is no public upload or delete endpoint anywhere in this
-application.
+Every route needs a signed-in staff member that holds the permission it needs:
+`media.view` to look, `media.upload` to add, `media.update` to change and
+`media.delete` to remove. There is no public upload or delete endpoint
+anywhere in this application.
 """
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, File, Form, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
 
 from app.admin import images_service
-from app.admin.deps import AdminStaff, WriteSession
+from app.admin.deps import WriteSession, require_permission
+from app.admin.service import StaffUser
 from app.admin.image_validation import ImageRejected, validate_image
 from app.admin.schemas import AdminImageList, AdminImageOut, ImageDeleteResponse, ImageUpdateRequest
 from app.config import get_settings
@@ -37,9 +39,13 @@ def _to_out(view: images_service.ImageView) -> AdminImageOut:
 
 
 @router.get("/{product_id}/images", response_model=AdminImageList)
-def list_images(product_id: ProductId, response: Response, session: WriteSession, staff_and_roles: AdminStaff) -> AdminImageList:
+def list_images(
+    product_id: ProductId,
+    response: Response,
+    session: WriteSession,
+    staff: Annotated[StaffUser, Depends(require_permission("media.view"))],
+) -> AdminImageList:
     """The images of one product."""
-    _staff, _roles = staff_and_roles
     views = images_service.list_images(session, product_id, get_settings().cloudinary_cloud_name)
     response.headers["Cache-Control"] = NO_STORE
     return AdminImageList(items=[_to_out(view) for view in views])
@@ -50,12 +56,11 @@ async def upload_image(
     product_id: ProductId,
     response: Response,
     session: WriteSession,
-    staff_and_roles: AdminStaff,
+    staff: Annotated[StaffUser, Depends(require_permission("media.upload"))],
     file: Annotated[UploadFile, File(description="The product picture (JPEG, PNG or WEBP)")],
     alt_text: Annotated[str | None, Form(max_length=500)] = None,
 ) -> AdminImageOut:
     """Upload one product picture."""
-    staff, _roles = staff_and_roles
     data = await file.read()
     try:
         validated = validate_image(data)
@@ -81,10 +86,9 @@ def update_image(
     payload: ImageUpdateRequest,
     response: Response,
     session: WriteSession,
-    staff_and_roles: AdminStaff,
+    staff: Annotated[StaffUser, Depends(require_permission("media.update"))],
 ) -> AdminImageOut:
     """Change the alt text, the order or the primary flag of one image."""
-    staff, _roles = staff_and_roles
     view = images_service.update_image(
         session,
         product_id=product_id,
@@ -105,14 +109,13 @@ def delete_image(
     image_id: ImageId,
     response: Response,
     session: WriteSession,
-    staff_and_roles: AdminStaff,
+    staff: Annotated[StaffUser, Depends(require_permission("media.delete"))],
 ) -> ImageDeleteResponse:
     """Delete one image.
 
     The database row is removed first and committed; only then is the Cloudinary
     asset destroyed. If Cloudinary refuses, the asset is recorded as an orphan.
     """
-    staff, _roles = staff_and_roles
     deleted = images_service.delete_image(
         session,
         product_id=product_id,

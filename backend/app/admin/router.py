@@ -28,7 +28,7 @@ def _client_ip(request: Request) -> str | None:
 def login(payload: LoginRequest, request: Request, response: Response, session: WriteSession) -> LoginResponse:
     """Sign in with e-mail, password and TOTP code."""
     try:
-        staff, token, roles = service.login(
+        staff, token, roles, permissions = service.login(
             session,
             email=payload.email,
             password=payload.password,
@@ -43,7 +43,14 @@ def login(payload: LoginRequest, request: Request, response: Response, session: 
     return LoginResponse(
         token=token,
         expires_in_minutes=get_settings().admin_session_ttl_minutes,
-        staff=StaffOut(id=staff.id, email=staff.email, full_name=staff.full_name, role_codes=sorted(roles)),
+        staff=StaffOut(
+            id=staff.id,
+            email=staff.email,
+            full_name=staff.full_name,
+            role_codes=sorted(roles),
+            permissions=sorted(permissions),
+            is_owner=service.is_owner_account(session, staff.id),
+        ),
     )
 
 
@@ -64,8 +71,15 @@ def logout(
 
 
 @router.get("/me", response_model=StaffOut)
-def me(response: Response, staff_and_roles: CurrentStaff) -> StaffOut:
-    """The signed-in staff member and their role codes."""
+def me(response: Response, session: WriteSession, staff_and_roles: CurrentStaff) -> StaffOut:
+    """The signed-in staff member, their role codes and their permissions."""
     staff, roles = staff_and_roles
     response.headers["Cache-Control"] = NO_STORE
-    return StaffOut(id=staff.id, email=staff.email, full_name=staff.full_name, role_codes=sorted(roles))
+    return StaffOut(
+        id=staff.id,
+        email=staff.email,
+        full_name=staff.full_name,
+        role_codes=sorted(roles),
+        permissions=sorted(service.effective_permissions(session, staff.id)),
+        is_owner=service.is_owner_account(session, staff.id),
+    )

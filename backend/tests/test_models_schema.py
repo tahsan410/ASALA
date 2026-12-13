@@ -2,7 +2,7 @@
 import re
 
 import pytest
-from sqlalchemy import Float, Numeric, Uuid
+from sqlalchemy import Boolean, Float, Numeric, Uuid
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.schema import CreateIndex, CreateSequence, CreateTable
 
@@ -19,7 +19,8 @@ TABLES = Base.metadata.tables
 EXPECTED_TABLES = {
     # module 1
     "customers", "customer_addresses", "staff_users", "roles", "permissions", "role_permissions",
-    "staff_user_roles", "staff_mfa_credentials", "staff_recovery_codes", "auth_sessions",
+    "staff_user_roles", "staff_permissions", "asala_owner_holder", "staff_mfa_credentials",
+    "staff_recovery_codes", "auth_sessions",
     "one_time_tokens", "login_attempts",
     # module 2
     "categories", "products", "product_variants", "variant_price_history", "product_images",
@@ -74,6 +75,11 @@ def test_primary_keys_are_uuid():
         assert list(table.primary_key.columns), table.name
         if [c.name for c in table.primary_key.columns] == ["id"]:
             column = table.c.id
+            # asala_owner_holder holds exactly one row, so its primary key is a
+            # constant boolean rather than a uuid. That is the single-row guard.
+            if table.name == "asala_owner_holder":
+                assert isinstance(column.type, Boolean), table.name
+                continue
             assert isinstance(column.type, Uuid), table.name
             assert column.server_default is not None, table.name
 
