@@ -1,6 +1,14 @@
 # Database migrations (Alembic)
 
-Status: written against `docs/DB_SCHEMA.md` Revision 5.2. **No migration has been run.** Nothing here connects to Neon.
+Status: written against `docs/DB_SCHEMA.md` Revision 5.2.
+
+> **Migration `0004_rbac` was applied to the production Neon database by
+> mistake.** The schema change was acknowledged by the owner and left in
+> place; no data was changed. The full account is in
+> `docs/INCIDENT_0004_RBAC_PRODUCTION.md`. Read it before running any Alembic
+> command: the local `ASALA_MIGRATION_DATABASE_URL` still points at
+> production, and Alembic does **not** use the `db_guard` that protects the
+> owner-only admin commands.
 
 ## Layout (all under `backend/`)
 
@@ -10,6 +18,7 @@ Status: written against `docs/DB_SCHEMA.md` Revision 5.2. **No migration has bee
   - `0001_initial_schema`: the sequence, all 62 tables, constraints, foreign keys and indexes. Downgrade drops everything, and refuses to run if orders, payments, sales, stock, ledger, audit or customer rows exist.
   - `0002_db_objects`: 3 views, 15 functions, 50 triggers (see below). Downgrade drops them and touches no data.
   - `0003_reference_data`: only values you CONFIRMED (settings, 3 delivery zones, referral milestones, loyalty rule, 7 role codes). Downgrade removes just those rows.
+  - `0004_rbac`: the M6 Gate 1 RBAC schema. It seeds the 24 permission codes, creates `staff_permissions` and `asala_owner_holder`, adds the `asala_guard_single_super_admin` guard, and extends the staff status check with `suspended`. It never designates an Owner. Downgrade drops the two new tables and the guard, and narrows the status check back.
 
 ## What 0002 contains
 
@@ -26,6 +35,14 @@ Status: written against `docs/DB_SCHEMA.md` Revision 5.2. **No migration has bee
    (the `restore-test` folder is ignored by Git)
 3. Only after you have reviewed it: create a **scratch Neon branch**, put its **direct** connection string (no `-pooler` in the host) in your local `.env` as `ASALA_MIGRATION_DATABASE_URL`, then `.\.venv\Scripts\python -m alembic upgrade head`. Migrations refuse to run without that variable or with a pooled host.
 4. Never run a migration on the production branch before it has passed on a scratch branch.
+
+> **Check the value of `ASALA_MIGRATION_DATABASE_URL` before every Alembic run.**
+> Alembic resolves its target from that variable and **not** from
+> `ASALA_DATABASE_URL`, and it does **not** use the `db_guard` that refuses a
+> Neon host for the owner-only admin commands. A direct production host is
+> accepted. Setting `ASALA_DATABASE_URL` to a local database does not protect
+> the migration: this is exactly how `0004_rbac` reached production
+> (`docs/INCIDENT_0004_RBAC_PRODUCTION.md`).
 
 ## M5 (admin sign-in and pictures) added no migration
 

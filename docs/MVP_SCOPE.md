@@ -226,3 +226,39 @@ Decisions taken while building (please confirm):
 7. **Not built:** the picture manager handles pictures only. Product, price, stock and order management are
    the next milestones. There is no staff self-service and no password reset: a forgotten password is
    changed by a local command.
+
+## 13. The access control as built (M6)
+
+**Built:** a closed catalogue of **24 permission codes**, the explicit grants of one staff member
+(`staff_permissions`), the one designated Owner (`asala_owner_holder`), the Owner-only staff routes, the
+one-time MFA recovery codes, and the `designate_owner` and `recover_owner_mfa` commands. `docs/ADMIN.md`
+has the full description.
+
+**One migration was needed:** `0004_rbac`. It seeds the permission catalogue, adds `staff_permissions` and
+`asala_owner_holder`, extends `staff_users.status` with `suspended`, and adds the trigger
+`asala_guard_single_super_admin` that refuses a second `super_admin` grant. The earlier migrations and
+`backend/migrations/snapshots/v0001/` are untouched; the new snapshot is `backend/migrations/snapshots/v0004/`.
+
+Decisions taken while building (please confirm):
+
+1. **The Owner is a row, not a role.** The Owner is named by the one row of `asala_owner_holder` and holds
+   every permission without a single grant row. A second `super_admin` can therefore never become the Owner.
+2. **Explicit grants, not roles.** A role bundle is never consulted at request time. A regular staff member
+   holds exactly what the Owner granted that account.
+3. **The `staff.*` permissions are Owner-only.** A regular Admin can never manage staff or grant permissions,
+   so there is no delegation and no self-promotion. `settings.manage` and `audit.view` are Owner-only too.
+4. **No self-service.** Nobody may change their own permission set, and the Owner's account can neither be
+   suspended nor have its permissions changed.
+5. **A migration never designates an Owner.** The `asala_owner_holder` table is created empty; the designation
+   is a separate, guarded local command. Until an Owner is designated, every Owner-only endpoint answers 403.
+6. **Recovery codes are one-time and hashed.** They are printed once at enrollment, kept only as an Argon2id
+   hash, and spent the moment they are used. A recovery grants no role and no permission.
+7. **The password is not set through the web.** `POST /api/admin/staff` creates an account without one, because
+   a password typed into a web page would travel through the browser. The local `create_admin` command sets it.
+8. **Not built:** the catalogue is seeded but the orders, payments and shipments permissions are **reserved**
+   for a later milestone. No order-management endpoint exists yet. The six reserved codes stay in the
+   catalogue, so it is whole and the codes are stable, but they are **not grantable**: the server refuses a
+   grant that names one with `403` and the code `reserved_permission_forbidden`, whoever asks, including the
+   Owner. The staff manager does not offer them either, but the server is the boundary. The Owner still holds
+   all 24 codes, because the Owner holds the catalogue through the `asala_owner_holder` row and not through
+   grants, so a reserved code is still one the Owner may use.

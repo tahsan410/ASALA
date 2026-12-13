@@ -33,3 +33,14 @@ coverage/
 .DS_Store
 Thumbs.db
 *.log
+
+# Local journey credentials and scratch scripts
+# The credential file holds test passwords and MFA secrets. It must never be
+# committed, wherever it is written.
+_journey_env.txt
+**/_journey_env.txt
+backend/_journey*.py
+backend/_journey*.txt
+frontend/_probe_*.mjs
+frontend/_keys.mjs
+frontend/_trace_*.mjs

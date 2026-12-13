@@ -104,6 +104,29 @@ def _roles_of(session: Session, staff_id: uuid.UUID) -> set[str]:
     return {row[0] for row in rows}
 
 
+def _permissions_of(session: Session, staff_id: uuid.UUID) -> set[str]:
+    """The permission codes the account may use.
+
+    The Owner holds all of them; everybody else holds exactly what was granted
+    to that account. A role bundle is never consulted here.
+    """
+    from app.admin import rbac
+
+    return rbac.effective_permissions(session, staff_id)
+
+
+def effective_permissions(session: Session, staff_id: uuid.UUID) -> set[str]:
+    """The permission codes the account may use. See `app.admin.rbac`."""
+    return _permissions_of(session, staff_id)
+
+
+def is_owner_account(session: Session, staff_id: uuid.UUID) -> bool:
+    """True when this account is the designated Owner."""
+    from app.admin import rbac
+
+    return rbac.is_owner(session, staff_id)
+
+
 def login(
     session: Session,
     *,
@@ -190,7 +213,7 @@ def login(
     )
     session.commit()
 
-    return staff, raw_token, _roles_of(session, staff.id)
+    return staff, raw_token, _roles_of(session, staff.id), _permissions_of(session, staff.id)
 
 
 def logout(session: Session, auth_session: AuthSession) -> None:
@@ -206,8 +229,14 @@ def logout(session: Session, auth_session: AuthSession) -> None:
     session.commit()
 
 
-def staff_by_token(session: Session, raw_token: str) -> tuple[StaffUser, AuthSession, set[str]] | None:
-    """Find the staff member behind a bearer token, or None when the token is no good."""
+def staff_by_token(
+    session: Session, raw_token: str
+) -> tuple[StaffUser, AuthSession, set[str], set[str]] | None:
+    """Find the staff member behind a bearer token, or None when the token is no good.
+
+    Returns the staff member, the session row, the role codes and the effective
+    permission codes.
+    """
     if not raw_token:
         return None
     row = session.execute(
@@ -222,4 +251,4 @@ def staff_by_token(session: Session, raw_token: str) -> tuple[StaffUser, AuthSes
     staff = session.get(StaffUser, row.staff_user_id)
     if staff is None or staff.status != "active":
         return None
-    return staff, row, _roles_of(session, staff.id)
+    return staff, row, _roles_of(session, staff.id), _permissions_of(session, staff.id)

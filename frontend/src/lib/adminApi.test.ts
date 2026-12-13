@@ -168,3 +168,105 @@ test('a file above 10 MiB is refused before it is sent', () => {
   assert.ok(checkUploadSize(MAX_UPLOAD_BYTES + 1) !== null);
   assert.ok(checkUploadSize(0) !== null);
 });
+
+// ---- the staff area ---------------------------------------------------------------------
+
+const STAFF_ROW = {
+  id: 's2',
+  email: 'staff@example.com',
+  fullName: 'Staff',
+  roleCodes: ['admin'],
+  permissions: ['products.view'],
+  isOwner: false,
+  status: 'active',
+  createdAt: '2026-01-01T00:00:00Z',
+  lastLoginAt: null,
+};
+
+test('the staff list is read from the camelCase names', async () => {
+  const api = client(() => json({ items: [STAFF_ROW] }));
+  const list = await api.staff();
+  assert.equal(list.items.length, 1);
+  assert.equal(list.items[0].email, 'staff@example.com');
+  assert.deepEqual(list.items[0].permissions, ['products.view']);
+  assert.equal(list.items[0].isOwner, false);
+  assert.equal(list.items[0].status, 'active');
+});
+
+test('the staff list asks for the staff route', async () => {
+  const calls: Call[] = [];
+  const api = client(() => json({ items: [] }), 'tok-123', calls);
+  await api.staff();
+  assert.equal(calls[0].url, '/api/admin/staff');
+});
+
+test('the permission catalogue is read from the camelCase names', async () => {
+  const api = client(() =>
+    json({
+      permissions: [{ code: 'products.view', description: 'Products', ownerOnly: false }],
+      groups: [{ code: 'media_manager', name: 'Media', permissions: ['media.view'] }],
+    }),
+  );
+  const catalogue = await api.permissions();
+  assert.equal(catalogue.permissions[0].code, 'products.view');
+  assert.equal(catalogue.permissions[0].ownerOnly, false);
+  assert.deepEqual(catalogue.groups[0].permissions, ['media.view']);
+});
+
+test('creating a staff member posts the camelCase body', async () => {
+  const calls: Call[] = [];
+  const api = client(() => json(STAFF_ROW, 201), 'tok-123', calls);
+  const created = await api.createStaff({ email: 'staff@example.com', fullName: 'Staff', permissions: ['products.view'] });
+  assert.equal(created.email, 'staff@example.com');
+  const init = calls[0].init as RequestInit & { body: string };
+  assert.equal(init.method, 'POST');
+  assert.deepEqual(JSON.parse(init.body), {
+    email: 'staff@example.com',
+    fullName: 'Staff',
+    permissions: ['products.view'],
+  });
+});
+
+test('the permission replacement replaces the whole set', async () => {
+  const calls: Call[] = [];
+  const api = client(() => json({ staffId: 's2', permissions: ['media.view'], added: ['media.view'], removed: ['products.view'] }), 'tok-123', calls);
+  const result = await api.setStaffPermissions('s2', ['media.view']);
+  assert.deepEqual(result.added, ['media.view']);
+  assert.deepEqual(result.removed, ['products.view']);
+  const init = calls[0].init as RequestInit & { body: string };
+  assert.equal(init.method, 'PUT');
+  assert.deepEqual(JSON.parse(init.body), { permissions: ['media.view'] });
+});
+
+test('an empty permission set is sent as an empty list, never left out', async () => {
+  const calls: Call[] = [];
+  const api = client(() => json({ staffId: 's2', permissions: [], added: [], removed: ['products.view'] }), 'tok-123', calls);
+  await api.setStaffPermissions('s2', []);
+  const init = calls[0].init as RequestInit & { body: string };
+  assert.deepEqual(JSON.parse(init.body), { permissions: [] });
+});
+
+test('suspending and reactivating post the reason', async () => {
+  const calls: Call[] = [];
+  const api = client(() => json({ ...STAFF_ROW, status: 'suspended' }), 'tok-123', calls);
+  await api.suspendStaff('s2', 'away');
+  assert.equal(calls[0].url, '/api/admin/staff/s2/suspend');
+  assert.equal((calls[0].init as RequestInit).method, 'POST');
+  assert.deepEqual(JSON.parse(String((calls[0].init as RequestInit & { body: string }).body)), { reason: 'away' });
+
+  await api.reactivateStaff('s2', 'back');
+  assert.equal(calls[1].url, '/api/admin/staff/s2/reactivate');
+});
+
+test('a refused staff call carries the server code', async () => {
+  const api = client(() => json({ code: 'owner_only', message: 'Only the Owner may do this.' }, 403));
+  await assert.rejects(
+    () => api.staff(),
+    (error: unknown) => {
+      assert.ok(error instanceof ApiError);
+      assert.equal(error.status, 403);
+      assert.equal(error.code, 'owner_only');
+      return true;
+    },
+  );
+});

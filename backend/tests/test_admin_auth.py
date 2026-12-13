@@ -239,7 +239,7 @@ def test_a_correct_login_returns_a_token_and_stores_only_its_hash():
     credential.staff_user_id = staff.id
     session = FakeSession(staff=staff, credential=credential)
 
-    returned, token, roles = service.login(
+    returned, token, roles, permissions = service.login(
         session,
         email="owner@example.com",
         password="the right password",
@@ -249,6 +249,9 @@ def test_a_correct_login_returns_a_token_and_stores_only_its_hash():
     assert returned is staff
     assert token and len(token) > 20
     assert roles == {"super_admin"}
+    # The effective permissions come back with the login. This fake session
+    # holds no grants, so the set is empty.
+    assert permissions == set()
     assert staff.failed_login_count == 0
     assert staff.last_login_at is not None
 
@@ -338,6 +341,11 @@ def test_the_login_route_refuses_an_incomplete_body(client):
 
 
 def test_no_public_route_creates_a_staff_account(client):
+    """The staff routes exist, but they are Owner-only and never open."""
     for method in ("post", "put", "patch"):
         response = getattr(client, method)("/api/admin/staff", json={})
-        assert response.status_code in (404, 405)
+        # 401 without a session: the route is there and it is closed.
+        # A method the router does not define answers 405, which is also closed.
+        assert response.status_code in (401, 405), (method, response.status_code)
+        if response.status_code == 401:
+            assert response.json()["code"] == "unauthenticated"

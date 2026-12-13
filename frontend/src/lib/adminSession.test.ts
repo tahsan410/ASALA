@@ -34,6 +34,37 @@ test('a session that was saved is read back', () => {
   assert.deepEqual(loaded?.staff.roleCodes, ['super_admin']);
 });
 
+test('the permissions and the owner flag survive a save and load', () => {
+  const store = memoryStore();
+  saveSession(
+    {
+      token: 'tok-123',
+      staff: {
+        id: 's1',
+        email: 'owner@example.com',
+        fullName: 'Owner',
+        roleCodes: ['super_admin'],
+        permissions: ['products.view', 'media.upload'],
+        isOwner: true,
+      },
+    },
+    store,
+  );
+  const loaded = loadSession(store);
+  assert.deepEqual(loaded?.staff.permissions, ['products.view', 'media.upload']);
+  assert.equal(loaded?.staff.isOwner, true);
+});
+
+test('an old session without the new fields loads with empty ones', () => {
+  const store = memoryStore({
+    'asala.admin.token': 'tok-123',
+    'asala.admin.staff': JSON.stringify({ id: 's1', email: 'owner@example.com', fullName: 'Owner', roleCodes: [] }),
+  });
+  const loaded = loadSession(store);
+  assert.deepEqual(loaded?.staff.permissions, []);
+  assert.equal(loaded?.staff.isOwner, false);
+});
+
 test('no session is read when nothing was saved', () => {
   assert.equal(loadSession(memoryStore()), null);
 });

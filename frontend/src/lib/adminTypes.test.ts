@@ -2,11 +2,30 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { hasAdminRole, parseImage, parseImageList, parseStaff } from './adminTypes.ts';
 
-const staff = { id: 's1', email: 'owner@example.com', fullName: 'Owner', roleCodes: ['super_admin'] };
+const staff = { id: 's1', email: 'owner@example.com', fullName: 'Owner', roleCodes: ['super_admin'], permissions: [], isOwner: false };
 
 test('parseStaff reads the camelCase answer of the server', () => {
   const parsed = parseStaff({ id: 's1', email: 'owner@example.com', fullName: 'Owner', roleCodes: ['admin'] });
   assert.deepEqual(parsed, { ...staff, roleCodes: ['admin'] });
+});
+
+test('parseStaff reads the permissions and the owner flag', () => {
+  const parsed = parseStaff({
+    id: 's1',
+    email: 'owner@example.com',
+    fullName: 'Owner',
+    roleCodes: ['super_admin'],
+    permissions: ['products.view', 'media.upload'],
+    isOwner: true,
+  });
+  assert.deepEqual(parsed?.permissions, ['products.view', 'media.upload']);
+  assert.equal(parsed?.isOwner, true);
+});
+
+test('parseStaff of an answer without permissions gives an empty set', () => {
+  const parsed = parseStaff({ id: 's1', email: 'owner@example.com', fullName: 'Owner', roleCodes: [] });
+  assert.deepEqual(parsed?.permissions, []);
+  assert.equal(parsed?.isOwner, false);
 });
 
 test('parseStaff refuses an answer without an id or an e-mail', () => {

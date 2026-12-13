@@ -665,6 +665,73 @@ fieldset.co-card legend { padding: 0 8px; margin-left: -8px; font-size: 17px; fo
 .admin-image-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .admin-working { font-size: 13px; color: var(--cocoa); }
 
+/* The staff manager (Owner only). */
+.admin-tabs { display: flex; gap: 8px; margin-bottom: 22px; }
+.admin-tab {
+  padding: 8px 16px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--cream);
+  color: var(--cocoa);
+  font: inherit;
+  cursor: pointer;
+}
+.admin-tab.is-active { background: var(--espresso); border-color: var(--espresso); color: var(--cream); }
+
+.admin-section-title { margin: 0 0 6px; font-size: 20px; color: var(--espresso); }
+.admin-subtitle { margin: 22px 0 10px; font-size: 16px; color: var(--espresso); }
+.admin-note { margin: 0 0 16px; font-size: 13px; color: var(--cocoa); line-height: 1.6; }
+.admin-success {
+  margin: 12px 0 0;
+  padding: 10px 13px;
+  border-radius: 8px;
+  background: rgba(90, 106, 70, .10);
+  border: 1px solid rgba(90, 106, 70, .30);
+  color: #4a5540;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.admin-staff-create {
+  background: var(--warm);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 18px;
+  margin-bottom: 26px;
+}
+
+.admin-permission-box {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin: 14px 0;
+  background: var(--cream);
+}
+.admin-permission-box legend { font-size: 13px; font-weight: 600; color: var(--espresso); padding: 0 6px; }
+.admin-permission { display: flex; align-items: flex-start; gap: 9px; padding: 4px 0; font-size: 14px; color: var(--espresso); }
+.admin-permission input { margin-top: 3px; }
+
+.admin-staff-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
+.admin-staff-row {
+  background: var(--warm);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+}
+.admin-staff-identity { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; }
+.admin-staff-identity strong { color: var(--espresso); font-size: 15px; }
+.admin-staff-identity span { font-size: 13px; color: var(--cocoa); }
+.admin-badge {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--sand);
+  border: 1px solid var(--line);
+  font-size: 12px !important;
+  color: var(--espresso) !important;
+}
+.admin-badge-warn { background: rgba(166, 58, 43, .10); border-color: rgba(166, 58, 43, .30); color: var(--brick) !important; }
+.admin-staff-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+
 @media (max-width: 860px) {
   .admin-app, .admin-login { padding: 22px 16px 50px; }
   .admin-products { grid-template-columns: minmax(0, 1fr); }

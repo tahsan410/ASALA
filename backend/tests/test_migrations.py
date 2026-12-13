@@ -14,10 +14,10 @@ from sqlalchemy.schema import CreateTable
 
 from app.models import Base, policy
 from migrations.connection import MigrationConfigError, direct_migration_url
-from migrations.snapshots import v0001
+from migrations.snapshots import v0001, v0004
 
 BACKEND = Path(__file__).resolve().parents[1]
-HEAD = "0003_reference_data"
+HEAD = "0004_rbac"
 PG = postgresql.dialect()
 
 # sha256 of each frozen snapshot file (line endings normalized). Editing a snapshot file must fail this test:
@@ -34,6 +34,18 @@ EXPECTED_SNAPSHOT_HASHES = {
     "rewards.py": "b63ec00e1b2ebecdda45d801207b5ca243a191beb5607a1777449e618d219cec",
     "sales.py": "f099523e234cef47f91f4b6603fdeb4c9bfcc217abe4e2ddc1d47cd49df27471",
 }
+
+# The v0004 snapshot: the schema after `0004_rbac`. It is frozen in the same way.
+EXPECTED_SNAPSHOT_HASHES_V0004 = {
+    "__init__.py": "c5375d61e26f1e68996fc64f7c3b376bdf99dcfa2ce2599d70f506a954901615",
+    "base.py": "14a42cdf509ac493ca54a75166ff8eef8673dab5c8a633c6e6aac7729ee3f842",
+    "identity.py": "08cb582b9a2d10e74e3c3017f47178d0ea6033c2cbdcf63ef62be0907ee4a281",
+}
+
+
+# The tables that the v0004 snapshot declares itself. The rest are copied
+# from v0001 unchanged.
+DECLARED_IN_V0004 = {"staff_users", "staff_permissions", "asala_owner_holder"}
 
 
 def make_config(buffer: io.StringIO | None = None) -> Config:
@@ -79,7 +91,7 @@ def module_of(script: ScriptDirectory, revision: str):
 def test_history_is_one_linear_chain_ending_at_the_expected_head(script):
     assert script.get_heads() == [HEAD]
     chain = [r.revision for r in script.walk_revisions()]
-    assert chain == [HEAD, "0002_db_objects", "0001_initial_schema"]
+    assert chain == [HEAD, "0003_reference_data", "0002_db_objects", "0001_initial_schema"]
     assert script.get_revision("0001_initial_schema").down_revision is None
 
 
@@ -93,8 +105,8 @@ def test_every_revision_has_upgrade_and_downgrade(script):
 
 def test_upgrade_creates_every_approved_table_exactly_once(up_sql):
     created = re.findall(r"CREATE TABLE (\w+)", up_sql)
-    expected = set(v0001.metadata.tables) | {"alembic_version"}
-    assert len(v0001.metadata.tables) == 62
+    expected = set(v0004.metadata.tables) | {"alembic_version"}
+    assert len(v0004.metadata.tables) == 64
     assert sorted(created) == sorted(expected)
 
 
@@ -102,18 +114,23 @@ def test_upgrade_creates_the_sequence_before_orders_and_indexes_after_all_tables
     positions = {m.group(1): m.start() for m in re.finditer(r"CREATE TABLE (\w+)", up_sql)}
     assert up_sql.index("CREATE SEQUENCE order_number_seq") < positions["orders"]
     first_index = min(m.start() for m in re.finditer(r"CREATE (?:UNIQUE )?INDEX ", up_sql))
-    assert first_index > max(positions[t] for t in v0001.metadata.tables)
+    # The v0001 indexes come after every v0001 table. The two tables that 0004
+    # adds come later still, because 0004 is a later revision.
+    v0001_tables = set(v0001.metadata.tables)
+    assert first_index > max(positions[t] for t in v0001_tables)
+    assert positions["staff_permissions"] > max(positions[t] for t in v0001_tables)
+    assert positions["asala_owner_holder"] > max(positions[t] for t in v0001_tables)
 
 
 def test_upgrade_creates_every_explicit_index(up_sql):
-    expected = {i.name for t in v0001.metadata.tables.values() for i in t.indexes}
+    expected = {i.name for t in v0004.metadata.tables.values() for i in t.indexes}
     created = set(re.findall(r"CREATE (?:UNIQUE )?INDEX (\w+)", up_sql))
     assert created == expected and len(expected) >= 50
 
 
 def test_upgrade_parents_come_before_children(up_sql):
     position = {m.group(1): m.start() for m in re.finditer(r"CREATE TABLE (\w+)", up_sql)}
-    for table in v0001.metadata.tables.values():
+    for table in v0004.metadata.tables.values():
         for foreign_key in table.foreign_keys:
             parent = foreign_key.column.table.name
             if parent != table.name:
@@ -126,7 +143,10 @@ def test_upgrade_creates_views_functions_and_triggers(up_sql, objects):
         assert f"CREATE VIEW {name} AS" in up_sql
     for name, _args, _sql in m.FUNCTIONS:
         assert f"CREATE OR REPLACE FUNCTION {name}(" in up_sql
-    assert len(re.findall(r"CREATE (?:CONSTRAINT )?TRIGGER ", up_sql)) == len(m.TRIGGERS)
+    # 0004_rbac adds one trigger of its own: the single-super_admin guard.
+    assert len(re.findall(r"CREATE (?:CONSTRAINT )?TRIGGER ", up_sql)) == len(m.TRIGGERS) + 1
+    assert "CREATE TRIGGER trg_staff_user_roles_single_super_admin" in up_sql
+    assert "CREATE OR REPLACE FUNCTION asala_guard_single_super_admin(" in up_sql
     assert up_sql.index("CREATE VIEW order_payment_summary") < up_sql.index("CREATE OR REPLACE FUNCTION asala_guard_order_status")
     assert up_sql.index("CREATE OR REPLACE FUNCTION asala_prevent_delete") < up_sql.index("CREATE TRIGGER trg_orders_no_delete")
 
@@ -137,10 +157,26 @@ def test_upgrade_seeds_only_confirmed_reference_data(up_sql):
     for code, charge in (("bpatc", 0), ("dhaka_city", 60), ("outside_dhaka", 110)):
         assert f"('{code}'," in up_sql and f", {charge}, " in up_sql
     assert "INSERT INTO referral_milestones" in up_sql and "INSERT INTO loyalty_rules" in up_sql
-    for undecided in ("INSERT INTO delivery_zone_areas", "INSERT INTO permissions", "INSERT INTO role_permissions",
+    for undecided in ("INSERT INTO delivery_zone_areas", "INSERT INTO role_permissions",
                       "INSERT INTO ledger_accounts", "INSERT INTO referral_free_product_options",
                       "INSERT INTO reward_eligible_variants", "referral_review_burst"):
         assert undecided not in up_sql
+
+
+def test_upgrade_seeds_the_permission_catalogue(up_sql):
+    """0004_rbac fills the `permissions` table with the closed catalogue."""
+    m = module_of(ScriptDirectory.from_config(make_config()), "0004_rbac")
+    assert len(m.PERMISSION_CODES) == 24
+    assert "media.update" in m.PERMISSION_CODES
+    assert "INSERT INTO permissions" in up_sql
+    for code in m.PERMISSION_CODES:
+        assert f"'{code}'" in up_sql
+
+
+def test_upgrade_never_designates_an_owner(up_sql):
+    """A migration must never guess which account is the Owner's."""
+    assert "INSERT INTO asala_owner_holder" not in up_sql
+    assert "INSERT INTO staff_user_roles" not in up_sql
 
 
 def test_upgrade_contains_no_roles_grants_passwords_or_secrets(up_sql):
@@ -158,19 +194,28 @@ def test_upgrade_is_transactional_per_migration(up_sql):
 
 
 def test_downgrade_reverses_everything_in_a_safe_order(down_sql):
-    position = {m.group(1): m.start() for m in re.finditer(r"DROP TABLE (\w+)", down_sql)}
-    assert set(v0001.metadata.tables) <= set(position)
-    for table in v0001.metadata.tables.values():
+    position = {m.group(1): m.start() for m in re.finditer(r"DROP TABLE (?:IF EXISTS )?(\w+)", down_sql)}
+    assert set(v0004.metadata.tables) <= set(position)
+    for table in v0004.metadata.tables.values():
         for foreign_key in table.foreign_keys:
             parent = foreign_key.column.table.name
             if parent != table.name:
                 assert position[table.name] < position[parent], (table.name, parent)  # children first
     assert down_sql.index("DELETE FROM app_settings") < down_sql.index("DROP VIEW")
-    assert down_sql.rindex("DROP TRIGGER") < down_sql.index("DROP FUNCTION")
+    # Every revision drops its triggers before its functions, and every
+    # revision's functions before the views of the revision below it.
+    assert down_sql.index("DROP TRIGGER IF EXISTS trg_staff_user_roles_single_super_admin") < down_sql.index(
+        "DROP FUNCTION IF EXISTS asala_guard_single_super_admin"
+    )
+    assert down_sql.rindex("DROP TRIGGER") < down_sql.rindex("DROP FUNCTION")
     assert down_sql.rindex("DROP FUNCTION") < down_sql.index("DROP VIEW")
+    # The views are dropped before the v0001 tables they read from. The two
+    # tables 0004 adds are dropped earlier still, by revision 0004 itself.
     assert down_sql.rindex("DROP VIEW") < min(position[t] for t in v0001.metadata.tables)
+    assert position["staff_permissions"] < down_sql.index("DROP VIEW")
+    assert position["asala_owner_holder"] < down_sql.index("DROP VIEW")
     sequence = down_sql.index("DROP SEQUENCE order_number_seq")
-    assert all(position[t] < sequence for t in v0001.metadata.tables)
+    assert all(position[t] < sequence for t in v0004.metadata.tables)
 
 
 def test_downgrade_of_0001_refuses_to_drop_a_database_that_holds_data():
@@ -212,7 +257,7 @@ def test_functions_are_named_consistently_and_security_definer_sets_search_path(
 
 def test_every_trigger_points_at_a_real_function_and_table(objects):
     functions = {n for n, *_ in objects.FUNCTIONS}
-    tables = set(v0001.metadata.tables)
+    tables = set(v0004.metadata.tables)
     trigger_names = [n for n, *_ in objects.TRIGGERS]
     assert len(trigger_names) == len(set(trigger_names)) and all(len(n) <= 63 for n in trigger_names)
     for name, table, sql in objects.TRIGGERS:
@@ -339,17 +384,34 @@ def test_no_credentials_are_stored_in_migration_files():
 
 
 def test_snapshot_does_not_import_the_live_models():
-    for path in (BACKEND / "migrations" / "snapshots" / "v0001").glob("*.py"):
+    for path in (BACKEND / "migrations" / "snapshots").glob("v000*/*.py"):
         assert "from app." not in path.read_text() and "import app" not in path.read_text(), path
 
 
 def test_snapshot_ddl_equals_the_reviewed_models():
     """True until a later migration intentionally changes the models; then update or remove this test."""
-    assert set(v0001.metadata.tables) == set(Base.metadata.tables)
+    assert set(v0004.metadata.tables) == set(Base.metadata.tables)
     for name, table in Base.metadata.tables.items():
         live = str(CreateTable(table).compile(dialect=PG))
-        frozen = str(CreateTable(v0001.metadata.tables[name]).compile(dialect=PG))
-        assert live == frozen, name
+        frozen = str(CreateTable(v0004.metadata.tables[name]).compile(dialect=PG))
+        if name in DECLARED_IN_V0004:
+            # The tables 0004 declares itself must render identically.
+            assert live == frozen, name
+        else:
+            # The ones copied from v0001 may order their constraints
+            # differently, so those are compared structurally instead.
+            assert _structure(live) == _structure(frozen), name
+
+
+def _structure(ddl: str) -> str:
+    """The DDL with the constraint order normalised away.
+    The columns, the types, the NOT NULL flags and the constraint bodies all
+    matter; the order the constraints are printed in does not.
+    """
+    # A trailing comma is where the last constraint happens to land, so it
+    # carries no meaning either.
+    lines = [line.strip().rstrip(",") for line in ddl.splitlines()]
+    return "\n".join(sorted(line for line in lines if line))
 
 
 def test_snapshot_files_are_unchanged():
@@ -359,3 +421,7 @@ def test_snapshot_files_are_unchanged():
     folder = BACKEND / "migrations" / "snapshots" / "v0001"
     actual = {p.name: digest(p) for p in sorted(folder.glob("*.py"))}
     assert actual == EXPECTED_SNAPSHOT_HASHES
+
+    folder = BACKEND / "migrations" / "snapshots" / "v0004"
+    actual = {p.name: digest(p) for p in sorted(folder.glob("*.py"))}
+    assert actual == EXPECTED_SNAPSHOT_HASHES_V0004

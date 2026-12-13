@@ -27,6 +27,23 @@ Only decisions confirmed by the owner are listed as Confirmed. Nothing is invent
 - Cached at Cloudflare: public product, category and site content only. Never cached: carts, checkout, orders, accounts, admin responses.
 - Backups: encrypted before upload, stored in a Dropbox App Folder, private key kept offline on paper. A backup counts as tested only after an upload, an integrity check and a restore drill succeed.
 
+### Access control (M6, confirmed by the owner)
+- There is exactly **one Owner**, named by the single row of `asala_owner_holder` and not by a role code. The Owner holds every permission.
+- Every other staff member holds **only explicit grants**. A role bundle is never consulted at request time.
+- The permission catalogue is **closed** (24 codes). A code outside it is never granted and never accepted.
+- Six of the 24 codes belong to a **later milestone** (`orders.*`, `shipments.manage`, `payments.*`). They stay in the catalogue, so it is whole and the codes are stable, but they are **not grantable yet**: the server refuses a grant that names one with `403`, for the Owner as well. The interface does not offer them either, but the interface is not the boundary; the service is. The Owner still holds all 24 codes, because the Owner holds the catalogue through the owner row and not through grants.
+- The `staff.*` permissions are **Owner-only**. A regular Admin can never manage staff, grant permissions or change anybody's access, so there is no delegation and no self-promotion.
+- Nobody may change their own permission set, and the Owner's account can neither be suspended nor have its permissions changed.
+- There is **no way to create a second `super_admin`**: no command, no endpoint, and a database trigger refuses a second grant even if the row is inserted directly.
+- A **migration never designates an Owner**. The designation is a separate, guarded local command.
+- Until an Owner is explicitly designated, **every Owner-only endpoint answers 403**. There is no first-becomes-the-owner rule.
+- MFA recovery uses **one-time hashed recovery codes** and needs the account password as well. A recovery grants no role and no permission, and the code is spent the moment it is used. Recovery and permission changes are written to the append-only audit log.
+
+### Recorded incident (M6, Gate 1)
+- Migration `0004_rbac` was applied to the **production** Neon database by mistake, because Alembic takes its target from `ASALA_MIGRATION_DATABASE_URL` and does not use the `db_guard` that protects the owner-only admin commands. The change was additive and empty: `staff_permissions` and `asala_owner_holder` hold 0 rows, no Owner was designated, no existing data was changed. The owner **acknowledged the change and left it in place**; production is at the head of the migration chain in a consistent state, and downgrading would mean a second write against production to undo the first.
+- The rules that follow: **no Owner may be designated against production**, no production seeding, testing or deploy, and **no further migration may be run against production** without the owner's explicit approval.
+- The full account, the evidence and the follow-up are in `docs/INCIDENT_0004_RBAC_PRODUCTION.md`. The root cause is still live: the local `ASALA_MIGRATION_DATABASE_URL` points at production.
+
 ## Open (owner to decide at the phase shown)
 
 1. How long a stock reservation lasts before it expires (Phase 4).

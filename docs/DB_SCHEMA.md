@@ -57,6 +57,9 @@ erDiagram
   roles ||--o{ staff_user_roles : grants
   roles ||--o{ role_permissions : has
   permissions ||--o{ role_permissions : in
+  staff_users ||--o{ staff_permissions : holds
+  permissions ||--o{ staff_permissions : granted
+  staff_users ||--o| asala_owner_holder : is_the_owner_of
   customers ||--o{ customer_addresses : has
   categories ||--o{ products : contains
   products ||--o{ product_variants : has
@@ -105,8 +108,15 @@ Subject to legal and accounting retention requirements (the owner or accountant 
 
 **customer_addresses**: `id`, `customer_id FK ON DELETE CASCADE`, `label`, `recipient_name`, `phone`, `district`, `area`, `address_line`, `notes`, `is_default`, `deleted_at`. One default per customer (unique partial index).
 
-**staff_users**: `id`, `email`, `full_name`, `password_hash`, `status` (`active`,`disabled`), `failed_login_count`, `locked_until`, `last_login_at`, `created_by_staff_id`, standard columns. Unique on `lower(email)`. Staff are disabled, never deleted.
-**roles** (`code UNIQUE`: `super_admin`, `admin`, `order_manager`, `inventory_manager`, `accountant`, `customer_support`, `delivery_manager`), **permissions** (`code UNIQUE`, for example `orders.confirm`), **role_permissions** `(role_id, permission_id)`, **staff_user_roles** `(staff_user_id, role_id)`. Authorization is always checked in the backend.
+**staff_users**: `id`, `email`, `full_name`, `password_hash`, `status` (`active`,`suspended`,`disabled`), `failed_login_count`, `locked_until`, `last_login_at`, `created_by_staff_id`, standard columns. Unique on `lower(email)`. Staff are disabled, never deleted. `suspended` was added by migration `0004_rbac`: it keeps the account but stops it signing in, and the Owner can lift it again.
+**roles** (`code UNIQUE`: `super_admin`, `admin`, `order_manager`, `inventory_manager`, `accountant`, `customer_support`, `delivery_manager`), **permissions** (`code UNIQUE`), **role_permissions** `(role_id, permission_id)`, **staff_user_roles** `(staff_user_id, role_id)`. Authorization is always checked in the backend.
+
+**Access control (migration `0004_rbac`)**
+- `permissions` is **seeded** with the closed catalogue of **24 codes** (see `backend/app/admin/permissions.py`). A code outside the catalogue is never granted and never accepted. Six of the 24 (`orders.*`, `shipments.manage`, `payments.*`) are **reserved** for a later milestone: they are seeded like the rest, so the catalogue is whole, but they are not grantable yet. The refusal is in the service, not in the interface: a grant naming one is refused with `403` and the code `reserved_permission_forbidden`, for the Owner as well, and a row for a reserved code that somehow reached `staff_permissions` confers no access. The Owner still holds all 24 codes, because the Owner holds the catalogue through the `asala_owner_holder` row and not through grants.
+- `staff_permissions` `(staff_user_id, permission_id)` is where the access that counts is written: one explicit grant, one named account. `permission_id` is `ON DELETE RESTRICT`, so a permission in use cannot be deleted and a granted access cannot vanish silently. `granted_by_staff_id` and `granted_at` say who granted it and when.
+- `asala_owner_holder` holds **exactly one row**: `id` is a constant boolean with a `CHECK (id)`, so a second row cannot be inserted, and `staff_user_id` is `UNIQUE`. The Owner is named by a **row**, not by a role code. The table is created **empty** on purpose: a migration never designates an Owner, and no web endpoint can.
+- The trigger `trg_staff_user_roles_single_super_admin` (function `asala_guard_single_super_admin`) refuses a second `super_admin` grant even when the row is inserted directly, so the "at most one Super Admin" rule does not depend on the application code.
+- `role_permissions` and `staff_user_roles` are kept for the role codes, but they are **not** consulted at request time: a role bundle is never a way to gain access.
 
 **Authentication support**
 - `staff_mfa_credentials`: `staff_user_id PK/FK`, `totp_secret_encrypted bytea` (encrypted with a server-side key), `enabled_at`.

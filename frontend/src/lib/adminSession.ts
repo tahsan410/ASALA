@@ -15,7 +15,16 @@ export type StoredSession = { token: string; expiresAt: number };
 /** The staff member and the token, as they are kept in the browser. */
 export type AdminSession = {
   token: string;
-  staff: { id: string; email: string; fullName: string; roleCodes: string[] };
+  staff: {
+    id: string;
+    email: string;
+    fullName: string;
+    roleCodes: string[];
+    /** The permission codes this account may use. */
+    permissions: string[];
+    /** True for the one designated Owner. */
+    isOwner: boolean;
+  };
 };
 
 function readJson(store: KeyValueStore, key: string): unknown {
@@ -68,6 +77,7 @@ export function loadSession(store: KeyValueStore | null = getSessionStore()): Ad
   if (!id || !email) return null;
 
   const roleCodes = Array.isArray(raw.roleCodes) ? raw.roleCodes.filter((code): code is string => typeof code === 'string') : [];
+  const permissions = Array.isArray(raw.permissions) ? raw.permissions.filter((code): code is string => typeof code === 'string') : [];
   return {
     token,
     staff: {
@@ -75,6 +85,8 @@ export function loadSession(store: KeyValueStore | null = getSessionStore()): Ad
       email,
       fullName: typeof raw.fullName === 'string' ? raw.fullName : '',
       roleCodes,
+      permissions,
+      isOwner: raw.isOwner === true,
     },
   };
 }

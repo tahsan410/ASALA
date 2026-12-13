@@ -139,7 +139,7 @@ def current_code(staff) -> str:
 def test_a_login_writes_a_session_and_stores_only_the_token_hash(db):
     staff = make_staff(db)
 
-    _staff, raw_token, roles = service.login(
+    _staff, raw_token, roles, _permissions = service.login(
         db,
         email=staff.email,
         password=PASSWORD,
@@ -163,14 +163,14 @@ def test_a_login_writes_a_session_and_stores_only_the_token_hash(db):
 
 def test_the_token_is_found_again_by_its_hash(db):
     staff = make_staff(db)
-    _staff, raw_token, roles = service.login(
+    _staff, raw_token, roles, _permissions = service.login(
         db, email=staff.email, password=PASSWORD, totp_code=current_code(staff)
     )
 
     found = service.staff_by_token(db, raw_token)
 
     assert found is not None
-    found_staff, auth_session, found_roles = found
+    found_staff, auth_session, found_roles, found_permissions = found
     assert found_staff.id == staff.id
     assert found_roles == roles == {"super_admin"}
     assert auth_session.staff_user_id == staff.id
@@ -184,7 +184,7 @@ def test_an_unknown_token_is_refused(db):
 
 def test_an_expired_session_is_refused(db):
     staff = make_staff(db)
-    _staff, raw_token, _roles = service.login(
+    _staff, raw_token, _roles, _permissions = service.login(
         db, email=staff.email, password=PASSWORD, totp_code=current_code(staff)
     )
 
@@ -198,7 +198,7 @@ def test_an_expired_session_is_refused(db):
 
 def test_a_revoked_session_is_refused(db):
     staff = make_staff(db)
-    _staff, raw_token, _roles = service.login(
+    _staff, raw_token, _roles, _permissions = service.login(
         db, email=staff.email, password=PASSWORD, totp_code=current_code(staff)
     )
 
@@ -212,7 +212,7 @@ def test_a_revoked_session_is_refused(db):
 
 def test_a_disabled_staff_member_cannot_use_an_open_session(db):
     staff = make_staff(db)
-    _staff, raw_token, _roles = service.login(
+    _staff, raw_token, _roles, _permissions = service.login(
         db, email=staff.email, password=PASSWORD, totp_code=current_code(staff)
     )
 
@@ -227,7 +227,7 @@ def test_a_disabled_staff_member_cannot_use_an_open_session(db):
 def test_the_roles_come_from_the_real_role_tables(db):
     staff = make_staff(db, roles=("admin",))
 
-    _staff, _token, roles = service.login(
+    _staff, _token, roles, _permissions = service.login(
         db, email=staff.email, password=PASSWORD, totp_code=current_code(staff)
     )
 
@@ -246,7 +246,7 @@ def test_the_roles_come_from_the_real_role_tables(db):
 def test_a_staff_member_may_hold_several_roles(db):
     staff = make_staff(db, roles=("super_admin", "admin"))
 
-    _staff, _token, roles = service.login(
+    _staff, _token, roles, _permissions = service.login(
         db, email=staff.email, password=PASSWORD, totp_code=current_code(staff)
     )
 
@@ -256,7 +256,7 @@ def test_a_staff_member_may_hold_several_roles(db):
 def test_a_staff_member_without_a_role_has_no_roles(db):
     staff = make_staff(db, roles=())
 
-    _staff, _token, roles = service.login(
+    _staff, _token, roles, _permissions = service.login(
         db, email=staff.email, password=PASSWORD, totp_code=current_code(staff)
     )
 

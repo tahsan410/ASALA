@@ -53,7 +53,7 @@ class FakeProduct:
 
 
 class FakeSession:
-    def __init__(self, images=None, product=None):
+    def __init__(self, images=None, product=None, *, owner_id=None, permissions=()):
         self.images = images if images is not None else []
         self.product = product or FakeProduct(uuid.uuid4())
         self.added = []
@@ -61,6 +61,11 @@ class FakeSession:
         self.audit_rows = []
         self.committed = 0
         self.rolled_back = 0
+        # The RBAC state. `owner_id` names the designated Owner, who holds
+        # every permission; `permissions` are the explicit grants of an
+        # ordinary staff member.
+        self.owner_id = owner_id
+        self.permissions = set(permissions)
 
     def get(self, model, key):
         name = model.__name__
@@ -78,10 +83,16 @@ class FakeSession:
         return FakeScalars(self.images, args)
 
     def scalar(self, *args, **kwargs):
+        # The Owner lookup: `select(asala_owner_holder.staff_user_id)`.
+        if args and "asala_owner_holder" in str(args[0]):
+            return self.owner_id
         return None
 
     def execute(self, *args, **kwargs):
-        """The role lookup. It returns one row per role code."""
+        """The role lookup and the granted-permission lookup."""
+        statement = str(args[0]) if args else ""
+        if "staff_permissions" in statement:
+            return FakeExecute(rows=[(code,) for code in sorted(self.permissions)])
         return FakeExecute(rows=[("super_admin",)])
 
     def add(self, row):
@@ -270,6 +281,50 @@ def test_only_super_admin_and_admin_may_write():
     assert "customer_support" not in ADMIN_ROLE_CODES
 
 
+def test_each_image_route_needs_its_own_media_permission():
+    """The four M5 routes are now guarded by four separate permissions."""
+    from app.admin.permissions import PERMISSION_CODES
+
+    for code in ("media.view", "media.upload", "media.update", "media.delete"):
+        assert code in PERMISSION_CODES
+
+
+def test_a_staff_member_without_the_media_permission_is_refused(monkeypatch):
+    """A signed-in staff member without `media.upload` gets 403, not 401."""
+    from app.admin.deps import get_current_staff
+
+    staff = FakeStaff()
+    session = FakeSession(permissions={"media.view"})  # may look, may not upload
+    app.dependency_overrides[get_write_session] = lambda: session
+    app.dependency_overrides[get_current_staff] = lambda: (staff, {"admin"})
+    try:
+        client = TestClient(app)
+        response = client.post(
+            f"/api/admin/products/{session.product.id}/images",
+            files={"file": ("photo.png", make_png(), "image/png")},
+ )
+        assert response.status_code == 403
+        assert response.json()["code"] == "forbidden"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_the_owner_holds_every_media_permission_without_a_grant(monkeypatch):
+    """The Owner is the one account that holds everything without an explicit grant."""
+    from app.admin.deps import get_current_staff
+
+    staff = FakeStaff()
+    session = FakeSession(owner_id=staff.id, permissions=set())
+    app.dependency_overrides[get_write_session] = lambda: session
+    app.dependency_overrides[get_current_staff] = lambda: (staff, {"super_admin"})
+    try:
+        client = TestClient(app)
+        response = client.get(f"/api/admin/products/{session.product.id}/images")
+        assert response.status_code == 200
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_there_is_no_public_upload_or_delete_route():
     paths = app.openapi()["paths"]
     for path, methods in paths.items():
@@ -286,7 +341,7 @@ def test_an_svg_upload_is_refused(monkeypatch):
     from app.admin.deps import get_current_staff
 
     staff = FakeStaff()
-    session = FakeSession()
+    session = FakeSession(permissions={"media.upload"})
 
     app.dependency_overrides[get_write_session] = lambda: session
     app.dependency_overrides[get_current_staff] = lambda: (staff, {"super_admin"})
@@ -309,7 +364,7 @@ def test_a_text_file_named_png_is_refused(monkeypatch):
     from app.admin.deps import get_current_staff
 
     staff = FakeStaff()
-    session = FakeSession()
+    session = FakeSession(permissions={"media.upload"})
     app.dependency_overrides[get_write_session] = lambda: session
     app.dependency_overrides[get_current_staff] = lambda: (staff, {"admin"})
     uploads = []
@@ -330,7 +385,7 @@ def test_a_valid_png_is_accepted_and_uploaded(monkeypatch, cloudinary_calls):
     from app.admin.deps import get_current_staff
 
     staff = FakeStaff()
-    session = FakeSession()
+    session = FakeSession(permissions={"media.upload"})
     app.dependency_overrides[get_write_session] = lambda: session
     app.dependency_overrides[get_current_staff] = lambda: (staff, {"admin"})
     try:

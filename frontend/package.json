@@ -9,6 +9,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"src/**/*.test.ts\"",
+    "test:e2e:admin-staff": "node e2e/adminStaff.e2e.mjs",
+    "test:e2e:admin-staff:clean": "cd ../backend && .venv\\Scripts\\python -m app.admin.cleanup_e2e_accounts --database=asala_rbac_test --confirm",
     "mock-api": "node scripts/mock-api.mjs"
   },
   "dependencies": {
@@ -20,6 +22,7 @@
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
+    "playwright": "^1.66.0",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.17",
     "typescript": "~5.6.3",

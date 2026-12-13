@@ -5,6 +5,9 @@ Run with:  python -m app.admin.reset_mfa <email>
 The account is left UNUSABLE until an authenticator-app code has been
 verified: `enabled_at` is set only after that check passes. The new secret is
 encrypted at rest and printed only as a provisioning URI on your own screen.
+
+The Owner account is refused here: recovering the Owner's MFA is a different
+job with different rules, and it lives in `python -m app.admin.recover_owner_mfa`.
 """
 import sys
 import uuid
@@ -15,6 +18,8 @@ from sqlalchemy.orm import Session
 from app.admin.audit import write_audit_log
 from app.admin.crypto import encrypt_secret
 from app.admin.db_guard import UnsafeDatabaseTarget, assert_safe_target, describe_target
+from app.admin.recovery_codes import issue_recovery_codes
+from app.admin.rbac import owner_staff_id
 from app.admin.totp import generate_secret, provisioning_uri, verify_code
 from app.models.identity import StaffMfaCredential, StaffUser
 
@@ -32,8 +37,15 @@ def reset_mfa(session: Session, staff: StaffUser) -> tuple[str, bool]:
     it to the authenticator app first and then type the code that app produces.
     The same order as `bootstrap_super_admin`.
 
-    Returns (secret, confirmed).
+    Returns (secret, confirmed, recovery_codes).
     """
+    owner_id = owner_staff_id(session)
+    if owner_id is not None and owner_id == staff.id:
+        raise RuntimeError(
+            "Refused: this is the designated Owner account. Use "
+            "'python -m app.admin.recover_owner_mfa' to recover the Owner's MFA."
+        )
+
     secret = generate_secret()
     credential = session.get(StaffMfaCredential, staff.id)
     if credential is None:
@@ -64,7 +76,7 @@ def reset_mfa(session: Session, staff: StaffUser) -> tuple[str, bool]:
 
     code = input("Enter the 6-digit code from your authenticator app: ").strip()
     if not verify_code(secret, code):
-        return secret, False
+        return secret, False, []
 
     from datetime import datetime, timezone
 
@@ -79,7 +91,10 @@ def reset_mfa(session: Session, staff: StaffUser) -> tuple[str, bool]:
         after={"mfa_state": "verified"},
     )
     session.commit()
-    return secret, True
+    # A fresh set of recovery codes, printed once. Only the hashes are stored.
+    recovery_codes = issue_recovery_codes(session, staff=staff)
+    session.commit()
+    return secret, True, recovery_codes
 
 
 def main() -> int:
@@ -102,9 +117,15 @@ def main() -> int:
                 print(f"No staff account with the e-mail address '{email}'. Nothing was changed.")
                 return 1
 
-            _secret, confirmed = reset_mfa(session, staff)
+            _secret, confirmed, recovery_codes = reset_mfa(session, staff)
             if confirmed:
                 print("MFA enrollment finished. This account can now sign in.")
+                if recovery_codes:
+                    print("")
+                    print("Write these recovery codes down. Each one works ONCE, and only for this")
+                    print("account. They are not stored in plain text and cannot be shown again.")
+                    for code in recovery_codes:
+                        print(f"  {code}")
                 return 0
             print("The code was not accepted. The enrollment is NOT complete and this")
             print("account CANNOT sign in. Run this command again to try once more.")

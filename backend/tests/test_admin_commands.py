@@ -19,6 +19,22 @@ from app.admin import create_admin, reset_mfa
 from app.admin.db_guard import UnsafeDatabaseTarget
 
 
+class FakeExecute:
+    """The stand-in for the result of `session.execute(...)`."""
+
+    def __init__(self, rows=()):
+        self.rows = list(rows)
+
+    def all(self):
+        return self.rows
+
+    def scalars(self):
+        return [row[0] for row in self.rows]
+
+    def first(self):
+        return self.rows[0] if self.rows else None
+
+
 class FakeStaff:
     def __init__(self, email="owner@example.com", staff_id=None):
         self.id = staff_id or uuid.uuid4()
@@ -72,6 +88,14 @@ class FakeSession:
 
     def flush(self):
         pass
+
+    def execute(self, *args, **kwargs):
+        """The recovery-code cleanup. It deletes rows and returns nothing."""
+        return FakeExecute(rows=[])
+
+    def scalars(self, *args, **kwargs):
+        """The unused recovery codes of this staff member. Empty in this fake."""
+        return FakeExecute(rows=[])
 
     def __enter__(self):
         return self
@@ -173,10 +197,12 @@ def test_a_correct_code_finishes_the_enrollment(monkeypatch, encrypted):
     session = FakeSession(staff=staff, credential=FakeCredential(staff.id))
 
     with redirect_stdout(io.StringIO()):
-        secret, confirmed = reset_mfa.reset_mfa(session, staff)
+        secret, confirmed, recovery_codes = reset_mfa.reset_mfa(session, staff)
 
     assert confirmed is True
     assert session.credential.enabled_at is not None
+    # A successful enrollment hands out one-time recovery codes.
+    assert len(recovery_codes) == 8
 
 
 def test_a_wrong_code_leaves_the_enrollment_incomplete(monkeypatch, encrypted):
@@ -187,7 +213,7 @@ def test_a_wrong_code_leaves_the_enrollment_incomplete(monkeypatch, encrypted):
     session = FakeSession(staff=staff, credential=FakeCredential(staff.id))
 
     with redirect_stdout(io.StringIO()):
-        _secret, confirmed = reset_mfa.reset_mfa(session, staff)
+        _secret, confirmed, _codes = reset_mfa.reset_mfa(session, staff)
 
     assert confirmed is False
     assert session.credential.enabled_at is None
@@ -221,7 +247,7 @@ def test_the_secret_is_never_written_to_an_audit_row(monkeypatch, encrypted):
 
     buffer = io.StringIO()
     with redirect_stdout(buffer):
-        secret, _confirmed = reset_mfa.reset_mfa(session, staff)
+        secret, _confirmed, _codes = reset_mfa.reset_mfa(session, staff)
 
     audit_rows = [row for row in session.added if type(row).__name__ == "AuditLog"]
     assert audit_rows, "the reset must be audited"
@@ -245,7 +271,7 @@ def test_the_secret_is_never_written_to_a_log(monkeypatch, encrypted, caplog):
 
     with caplog.at_level(logging.DEBUG):
         with redirect_stdout(io.StringIO()):
-            secret, _confirmed = reset_mfa.reset_mfa(session, staff)
+            secret, _confirmed, _codes = reset_mfa.reset_mfa(session, staff)
 
     assert secret not in caplog.text
     assert "otpauth" not in caplog.text
@@ -395,70 +421,55 @@ def test_the_command_refuses_without_the_confirmation(monkeypatch, capsys):
     assert "Cancelled" in capsys.readouterr().out
 
 
-def test_a_super_admin_needs_a_live_session(monkeypatch, capsys):
-    """A second super_admin cannot be made without an existing one's token."""
-    monkeypatch.delenv("ASALA_ADMIN_TOKEN", raising=False)
+# ---- a super_admin can never be created --------------------------------------------------------
+
+
+def test_create_admin_refuses_the_super_admin_role(encrypted):
+    """There is no way to make a super_admin. The Owner is designated instead."""
     session = FakeSession()
-    with pytest.raises(SystemExit):
-        create_admin._require_super_admin(session)
-    assert "Refused" in capsys.readouterr().out
+    with pytest.raises(RuntimeError) as excinfo:
+        create_admin.create_admin(
+            session,
+            email="new@example.com",
+            full_name="New",
+            password="a long enough password",
+            role_code="super_admin",
+            created_by=None,
+        )
+    assert "only one Super Admin" in str(excinfo.value)
+    # Nothing was written.
+    assert session.added == []
 
 
-def test_a_super_admin_needs_a_valid_token(monkeypatch, capsys):
-    monkeypatch.setenv("ASALA_ADMIN_TOKEN", "not-a-real-token")
-    monkeypatch.setattr(create_admin, "staff_by_token", lambda session, token: None)
-    session = FakeSession()
-    with pytest.raises(SystemExit):
-        create_admin._require_super_admin(session)
-    assert "Refused" in capsys.readouterr().out
+def test_the_command_refuses_the_super_admin_option(monkeypatch, capsys):
+    """`--super-admin` is refused before anything is created."""
+    monkeypatch.setattr(create_admin, "assert_safe_target", lambda: (FakeUrl(), FakeEngine()))
+    monkeypatch.setattr("builtins.input", lambda *a: "CREATE ADMIN")
+    monkeypatch.setattr(create_admin.sys, "argv", ["create_admin", "--super-admin"])
+    code = create_admin.main()
+    assert code == 1
+    out = capsys.readouterr().out
+    assert "Refused" in out
+    assert "designate_owner" in out
 
 
-def test_a_super_admin_needs_the_super_admin_role(monkeypatch, capsys):
-    """A token from a staff member with another role is not enough."""
-    monkeypatch.setenv("ASALA_ADMIN_TOKEN", "tok-of-an-admin")
-    monkeypatch.setattr(
-        create_admin,
-        "staff_by_token",
-        lambda session, token: (FakeStaff(), object(), {"admin"}),
-    )
-    session = FakeSession()
-    with pytest.raises(SystemExit):
-        create_admin._require_super_admin(session)
-    assert "Refused" in capsys.readouterr().out
-
-
-def test_a_super_admin_is_created_with_a_valid_token(monkeypatch):
-    monkeypatch.setenv("ASALA_ADMIN_TOKEN", "tok-of-a-super-admin")
+def test_the_password_is_never_written_to_an_audit_row(monkeypatch, encrypted):
+    """The password that creates an account must not be audited."""
     actor = FakeStaff()
-    monkeypatch.setattr(
-        create_admin,
-        "staff_by_token",
-        lambda session, token: (actor, object(), {"super_admin"}),
-    )
-    session = FakeSession()
-    assert create_admin._require_super_admin(session) is actor
-
-
-def test_the_token_is_never_written_to_an_audit_row(monkeypatch, encrypted):
-    """The token that authorises a super_admin must not be audited."""
-    monkeypatch.setenv("ASALA_ADMIN_TOKEN", "tok-of-a-super-admin")
-    actor = FakeStaff()
-    monkeypatch.setattr(
-        create_admin,
-        "staff_by_token",
-        lambda session, token: (actor, object(), {"super_admin"}),
-    )
     session = FakeSession()
     create_admin.create_admin(
         session,
         email="new@example.com",
         full_name="New",
         password="a long enough password",
-        role_code="super_admin",
+        role_code="admin",
         created_by=actor,
     )
     audit_rows = [row for row in session.added if type(row).__name__ == "AuditLog"]
+    assert audit_rows
     text = ""
     for row in audit_rows:
         text += str(row.before) + str(row.after)
+    assert "a long enough password" not in text
+    assert "password" not in text.lower()
     assert "tok-of-a-super-admin" not in text

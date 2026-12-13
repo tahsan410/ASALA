@@ -1,10 +1,17 @@
-# The admin area (M5)
+# The admin area (M5 and M6)
 
-How the owner signs in, how a picture is uploaded, and what the two owner-only
-commands do. Everything here works against the real schema; **no migration was
-needed**, because the tables (`staff_users`, `staff_mfa_credentials`,
-`auth_sessions`, `staff_user_roles`, `audit_logs`, `product_images`) and the
-role codes (`super_admin`, `admin`) already existed.
+How the owner signs in, how a picture is uploaded, and who may do what.
+
+The M5 milestone needed **no migration**: the tables (`staff_users`,
+`staff_mfa_credentials`, `auth_sessions`, `staff_user_roles`, `audit_logs`,
+`product_images`) and the role codes (`super_admin`, `admin`) already existed.
+
+The **M6** milestone added the access control: a closed catalogue of
+permissions, the explicit grants of one staff member, and the one designated
+Owner. That needed **one new migration**, `0004_rbac`, which seeds the
+catalogue, adds `staff_permissions` and `asala_owner_holder`, extends the staff
+status with `suspended`, and adds the trigger that refuses a second
+`super_admin`. See section 5.
 
 ## 1. The route
 
@@ -28,7 +35,8 @@ five times in a row locks the account for fifteen minutes
 (`ASALA_ADMIN_MAX_LOGIN_FAILURES`, `ASALA_ADMIN_LOCKOUT_MINUTES`).
 
 There is **no public sign-up**. There is no route that creates a staff
-account. The first account is made by a local command (see section 5).
+account without the Owner. The first account is made by a local command (see
+section 6).
 
 ### The session
 
@@ -46,9 +54,14 @@ being used.
 
 ## 3. Who may change the shop
 
-Only the role codes `super_admin` and `admin`. There is no permission matrix
-in this milestone, and no other role code grants access. A signed-in staff
-member without one of those two roles gets `403`.
+Since **M6** the access is decided by the **explicit grants on a named
+account**, not by a role bundle. There is one **Owner**, who holds every
+permission, and ordinary staff members, who hold exactly what the Owner
+granted them. The full catalogue and the rules are in section 5.
+
+The old role codes `super_admin` and `admin` still exist, but they are no
+longer the thing that grants access. `super_admin` is now only a marker on
+the one designated Owner.
 
 Every write is written to `audit_logs` in the same transaction as the change.
 An audit row never holds a password, a hash, a token, a TOTP secret or a
@@ -96,12 +109,119 @@ PATCH  /api/admin/products/{product_id}/images/{image_id}
 DELETE /api/admin/products/{product_id}/images/{image_id}
 ```
 
-All four need a signed-in `super_admin` or `admin`. There is no public upload
-or delete route.
+All four need a signed-in staff member who holds the matching media
+permission. There is no public upload or delete route.
 
-## 5. The owner-only commands
+| Route | Permission |
+|---|---|
+| `GET /api/admin/products/{product_id}/images` | `media.view` |
+| `POST /api/admin/products/{product_id}/images` | `media.upload` |
+| `PATCH /api/admin/products/{product_id}/images/{image_id}` | `media.update` |
+| `DELETE /api/admin/products/{product_id}/images/{image_id}` | `media.delete` |
 
-Five commands write to the database, so all of them refuse to run unless
+## 5. Who may do what (M6)
+
+The access is decided by **explicit grants on a named account**, never by a role
+bundle. There is one Owner and the rest are ordinary staff.
+
+### The Owner
+
+The Owner is named by **one row** in `asala_owner_holder`, not by a role code.
+The Owner holds **every** permission, without a single grant row. The row is
+written by the `designate_owner` command and by nothing else: no migration
+designates an Owner and no web endpoint can.
+
+Until an Owner is designated, `asala_owner_holder` is empty, nobody is the
+Owner, and **every Owner-only endpoint answers `403`**. There is no
+first-becomes-the-owner rule and no fallback.
+
+### The permission catalogue
+
+The catalogue is **closed**. Every code is defined in one place,
+`backend/app/admin/permissions.py`, and it holds **24 codes**. A code that is
+not in the catalogue is never granted and never accepted.
+
+| Group | Codes | Who may hold them |
+|---|---|---|
+| Products | `products.view`, `products.create`, `products.update`, `products.archive` | the Owner and ordinary staff |
+| Categories | `categories.view`, `categories.manage` | the Owner and ordinary staff |
+| Inventory | `inventory.view`, `inventory.adjust` | the Owner and ordinary staff |
+| Media | `media.view`, `media.upload`, `media.update`, `media.delete` | the Owner and ordinary staff |
+| Staff | `staff.view`, `staff.create`, `staff.update`, `staff.suspend` | **the Owner only** |
+| Orders | `orders.view`, `orders.update`, `orders.cancel`, `shipments.manage` | reserved for a later milestone |
+| Payments | `payments.view`, `payments.verify` | reserved for a later milestone |
+| Settings and audit | `settings.manage`, `audit.view` | **the Owner only** |
+
+The `staff.*` codes and `settings.manage` and `audit.view` are **Owner-only**.
+A regular Admin can never hold one, so a regular Admin can never create an
+account, never grant a permission and never change anybody's access.
+
+The six codes that are **reserved for a later milestone** are in the
+catalogue, so the catalogue is whole and the codes are stable, but they may
+not be **granted** yet. The staff manager does not offer them, and the
+**server refuses them as well**: a grant naming one is answered with `403`
+and the code `reserved_permission_forbidden`, whoever asks. The interface is
+not a boundary on its own, so the rule lives in the service, where every
+grant passes through it.
+
+The refusal does not depend on who asks. The Owner may not grant a reserved
+code either, because the code may not be granted *yet*, not because of who is
+asking. The Owner still **holds** all 24 codes: the Owner holds the catalogue
+through the one `asala_owner_holder` row and not through grants, so a
+reserved code is still one the Owner may use.
+
+### The rules the code enforces
+
+- The Owner holds every permission. Everybody else holds exactly what was
+  granted to that account, and nothing else.
+- **No self-promotion.** Nobody may change their own permission set, not even
+  the Owner.
+- **No delegation.** A regular Admin cannot reach the staff area at all, so
+  there is no way to hand the staff area on to somebody else.
+- **No second Super Admin.** There is no command and no endpoint that creates a
+  `super_admin`. The role belongs to the designated Owner, and the database
+  refuses a second grant of it (`asala_guard_single_super_admin`).
+- **The Owner account is protected.** It cannot be suspended and its
+  permissions cannot be changed.
+- A permission that is not in the catalogue is refused with `422`.
+- **A reserved permission is refused with `403`**, for the Owner as well, and
+  nothing is written. A row for a reserved code that somehow reached
+  `staff_permissions` grants no access either, so it can never be used to
+  escalate.
+- Every change is written to `audit_logs` in the same transaction.
+
+### The staff routes
+
+Every route below needs the designated Owner, and answers `403` to everybody
+else.
+
+| Route | What it does |
+|---|---|
+| `GET /api/admin/staff` | every staff member and the permissions they hold |
+| `GET /api/admin/staff/permissions` | the catalogue and the convenience groups |
+| `POST /api/admin/staff` | creates one Admin or Staff account |
+| `GET /api/admin/staff/{staff_id}` | one staff member |
+| `PATCH /api/admin/staff/{staff_id}` | changes the name or the e-mail address |
+| `POST /api/admin/staff/{staff_id}/suspend` | suspends the account |
+| `POST /api/admin/staff/{staff_id}/reactivate` | lifts the suspension |
+| `PUT /api/admin/staff/{staff_id}/permissions` | replaces the whole permission set |
+
+`POST /api/admin/staff` does **not** set a password: a password typed into a
+web page would travel through the browser. The account is created without one
+and is given a password by the local `create_admin` command, and it is given
+working MFA by `reset_mfa`. Until then it cannot sign in.
+
+### One-time recovery codes
+
+A successful MFA enrollment prints **eight one-time recovery codes**. Each one
+is shown **once**, at enrollment, and only its Argon2id hash is kept, so a lost
+sheet of codes is worthless. A code is spent the moment it is used, and a
+recovery grants **no role and no permission**: it only restores MFA on an
+account that already exists.
+
+## 6. The owner-only commands
+
+Six commands write to the database, so all of them refuse to run unless
 `ASALA_ADMIN_BOOTSTRAP_DATABASE_URL` is set and the database it names is in
 `ASALA_ADMIN_BOOTSTRAP_ALLOWED_DATABASE`. They never touch the production
 branch by accident.
@@ -109,10 +229,13 @@ branch by accident.
 | Command | What it does |
 |---|---|
 | `bootstrap_super_admin` | makes the **first** super admin (once only) |
+| `designate_owner` | names **the one** Owner (once only) |
 | `create_admin` | makes an **additional** staff account |
 | `reset_mfa` | starts a new MFA enrollment for an existing account |
+| `recover_owner_mfa` | restores the Owner's MFA with a password **and** a recovery code |
 | `find_orphan_assets` | lists the Cloudinary assets no product uses (read-only) |
 | `cleanup_orphan_assets` | removes the assets you name, with two confirmations |
+| `cleanup_e2e_accounts` | suspends the staff accounts the browser journey created |
 
 ### Making the first super admin
 
@@ -149,17 +272,46 @@ The new account gets the role `admin`. It has **no working MFA yet**, so it
 cannot sign in until you enroll it with `reset_mfa`. This is deliberate: a
 half-made account must never be usable.
 
-A **second `super_admin`** is a deliberate act by someone who already holds the
-role. It needs a live session token from an existing super admin:
+The command **cannot** create a `super_admin`. The `--super-admin` option was
+removed: there is exactly one Super Admin in ASALA, and it is the designated
+Owner. A second one is refused by the command and refused again by the
+database trigger `asala_guard_single_super_admin`.
+
+### Naming the one Owner
 
 ```
-.\.venv\Scripts\python -m app.admin.create_admin --super-admin
+cd backend
+.\.venv\Scripts\python -m app.admin.designate_owner owner@example.com
 ```
 
-The token is read from the `ASALA_ADMIN_TOKEN` environment variable and is
-checked against the session table: it must belong to a signed-in
-`super_admin`, and it must not have expired. **The token is never written to
-an audit row.** Clear the variable afterwards.
+This names **the one** Owner of the shop, and it can only be done once. The
+command refuses when an Owner is already designated, and when the named
+account is missing, disabled or has no working MFA. It gives the account the
+`super_admin` role, so the Owner is the only account that holds it, and it
+writes the one row of `asala_owner_holder`.
+
+A **migration never designates an Owner**: a migration must not guess which
+account is the Owner's. The `asala_owner_holder` table is created empty on
+purpose.
+
+### Recovering the Owner's MFA
+
+```
+cd backend
+.\.venv\Scripts\python -m app.admin.recover_owner_mfa
+```
+
+Use this when the Owner's authenticator phone is gone. It needs **two** things
+and both must be right:
+
+- the **account password**, and
+- **one unused recovery code** — a one-time code that was printed once, at
+  enrollment, and is kept only as a hash.
+
+The recovery grants **nothing**. It re-enrols the MFA of the account that is
+already designated Owner and keeps exactly the roles and permissions that
+account had, so a recovery can never become an elevation. The code is spent
+the moment it is used, and every step is written to the audit log.
 
 ### Starting a new MFA enrollment
 
@@ -212,7 +364,100 @@ a `product_images` row points at is never removed.
 | `ASALA_ADMIN_BOOTSTRAP_DATABASE_URL` | the owner-only commands |
 | `ASALA_ADMIN_BOOTSTRAP_ALLOWED_DATABASE` | the owner-only commands |
 
+`ASALA_ADMIN_TOTP_SECRET_KEY` is **required for local MFA**. Without it the
+server cannot encrypt a TOTP secret, so enrolling MFA, seeding an MFA account
+and signing in with a code all fail with "ASALA_ADMIN_TOTP_SECRET_KEY is not
+set".
+
+**Set it in the local, gitignored `backend/.env` before you enrol MFA or seed
+an MFA account.** `backend/.env` is ignored by Git, so the real key never
+leaves the machine; `backend/.env.example` carries only the empty placeholder.
+Generate one with:
+
+```
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+Keep the same key for the life of a local database: changing it makes every
+stored secret undecryptable, and every existing account then needs a new MFA
+enrollment.
+
 `ASALA_ADMIN_TOKEN` is only needed for the one-off moment when a second
 `super_admin` is created. It is not a setting you keep.
 
 See `backend/.env.example` for the full list with placeholders.
+
+## 7. The browser journey test
+
+`frontend/e2e/adminStaff.e2e.mjs` drives the real admin pages in a real
+browser: the Owner signs in, the staff tab opens, a staff member is created,
+the permission set is changed, an account is suspended and reactivated, and a
+regular Admin is refused.
+
+```powershell
+cd frontend
+npm run test:e2e:admin-staff
+```
+
+**What it needs**
+
+| Thing | Why |
+|---|---|
+| A running backend on `127.0.0.1:8099` | the journey goes through the Vite proxy |
+| A running frontend on `5173` | `npm run dev` |
+| A local PostgreSQL database | the accounts and the Owner holder live there |
+| Google Chrome installed | Playwright's own Chromium cannot be downloaded here |
+
+**The accounts.** The journey needs one designated Owner and one regular Admin,
+both with working MFA. The credentials come from the environment first:
+
+| Variable | Meaning |
+|---|---|
+| `OWNER_EMAIL`, `OWNER_PASSWORD`, `OWNER_SECRET` | the designated Owner |
+| `STAFF_EMAIL`, `STAFF_PASSWORD`, `STAFF_SECRET` | a regular Admin |
+
+If those are not set, the journey reads them from the file named by
+`JOURNEY_ENV`, and from `backend/_journey_env.txt` by default. The file is
+`KEY=VALUE` per line. It holds test credentials for a throwaway local
+database, so it is in `.gitignore` and must never be committed.
+
+The file may be written as UTF-8 or as UTF-16: the journey reads the byte
+order mark and decodes it accordingly. A missing key is reported **by name
+only**, never by value.
+
+### Cleaning up the accounts the journey creates
+
+Every run creates one staff account, named `browser-<digits>@example.com`. To
+put them out of the way:
+
+```powershell
+cd frontend
+npm run test:e2e:admin-staff:clean
+```
+
+or, from `backend`:
+
+```powershell
+.\.venv\Scripts\python -m app.admin.cleanup_e2e_accounts --database=asala_rbac_test --confirm
+```
+
+`--database=<name>` names the **local** database to clean. The password is
+taken from the app's own `ASALA_DATABASE_URL` setting, so it never appears in
+the command line or in the shell history. Without `--database` the command uses
+`ASALA_ADMIN_BOOTSTRAP_DATABASE_URL` instead.
+
+**It is deliberately narrow.** The command:
+
+* is checked by `app.admin.db_guard`, so it refuses to run against the
+  production Neon database, against a pooled host, and against
+  `ASALA_APP_ENV=production`. This holds for a `--database` target too: the
+  guard has the last word either way;
+* only matches the journey's own e-mail pattern, so a real account is never
+  caught by a broad prefix match;
+* skips the designated Owner;
+* **suspends** the accounts instead of deleting them, because a staff account
+  is a record and this project never deletes one;
+* writes one audit row per cleaned account.
+
+Use `--dry-run` first to see what would change. Without `--confirm` nothing is
+written.
