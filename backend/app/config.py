@@ -31,6 +31,20 @@ class Settings(BaseSettings):
     # The ONLY database the owner-only admin commands may write to (scratch or local).
     admin_bootstrap_database_url: SecretStr | None = None  # ASALA_ADMIN_BOOTSTRAP_DATABASE_URL
     admin_bootstrap_allowed_database: str = ""  # ASALA_ADMIN_BOOTSTRAP_ALLOWED_DATABASE (comma separated names)
+    # The migration safety gate (see migrations/guard.py and docs/MIGRATIONS.md).
+    # The exact database name a migration may touch. Comma separated.
+    migration_allowed_database: str = ""  # ASALA_MIGRATION_ALLOWED_DATABASE
+    # The authorization for a Neon SCRATCH branch, as "host=database". It names
+    # the exact target, so it cannot be reused for another database, and it
+    # never authorizes production.
+    migration_scratch_authorization: str = ""  # ASALA_MIGRATION_SCRATCH_AUTHORIZATION
+    # The authorization for the PRODUCTION Neon database, as "host=database".
+    # It names the exact target, so it cannot be reused for another database.
+    migration_production_authorization: str = ""  # ASALA_MIGRATION_PRODUCTION_AUTHORIZATION
+    # The host that IS production. It is declared explicitly, so a scratch
+    # authorization can never open it: the two are never confused, whatever
+    # the branch happens to be called.
+    migration_production_host: str = ""  # ASALA_MIGRATION_PRODUCTION_HOST
 
     @property
     def cors_origins(self) -> list[str]:

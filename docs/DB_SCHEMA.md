@@ -469,6 +469,10 @@ Isolation level: READ COMMITTED plus explicit row locks.
 - `asala_app`: the running API (pooled connection). DML only; no DDL; `DELETE` and `UPDATE` revoked per section 10.
 - `asala_backup`: read-only, for the backup job.
 - Every migration is tested on a scratch Neon branch first.
+- Every online migration passes a fail-closed safety gate before it connects:
+  an allow-listed database, a target-bound authorization, and a live
+  `current_database()` check before any DDL. See `docs/MIGRATIONS.md` and
+  `docs/INCIDENT_0004_RBAC_PRODUCTION.md`.
 
 ## 14. Free-tier sizing
 

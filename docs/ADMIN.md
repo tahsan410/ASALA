@@ -294,6 +294,13 @@ A **migration never designates an Owner**: a migration must not guess which
 account is the Owner's. The `asala_owner_holder` table is created empty on
 purpose.
 
+Related: `0004_rbac` was applied to the production Neon database by mistake.
+The account is in `docs/INCIDENT_0004_RBAC_PRODUCTION.md`. Every online
+migration now passes a fail-closed safety gate
+(`backend/migrations/guard.py`) that requires an allow-listed database and a
+target-bound authorization before it connects, and verifies the live
+`current_database()` before any DDL. See `docs/MIGRATIONS.md`.
+
 ### Recovering the Owner's MFA
 
 ```

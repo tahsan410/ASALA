@@ -1,7 +1,11 @@
 """Which database URL migrations may use (docs/DB_SCHEMA.md section 13).
 
-Migrations run as the owner role over Neon's DIRECT (non-pooled) connection. The pooled URL used
+Migrations run as the owner role over a DIRECT (non-pooled) connection. The pooled URL used
 by the running API is never used for migrations, and no URL is ever stored in the repository.
+
+This module only PARSES the URL. Whether the target may actually be migrated is decided by
+`migrations/guard.py`, which applies the allow-list and the authorization rules. Keeping the
+parsing here and the policy there is deliberate: the two do not drift apart.
 """
 from typing import Any
 
