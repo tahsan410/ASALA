@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.admin.images_router import router as admin_images_router
 from app.admin.limits import AdminBodySizeLimitMiddleware
+from app.admin.products_router import router as admin_products_router
 from app.admin.router import router as admin_auth_router
 from app.admin.staff_router import router as admin_staff_router
 from app.catalog.router import router as catalog_router
@@ -37,7 +38,12 @@ app.add_middleware(
 app.include_router(catalog_router)
 app.include_router(checkout_router)
 app.include_router(admin_auth_router)
+# The picture routes are registered first: they answer
+# `/api/admin/products/{product_id}/images`, and the product router owns the
+# `/api/admin/products/{product_id}` shape. Registering the pictures first
+# keeps the two from competing for the same path.
 app.include_router(admin_images_router)
+app.include_router(admin_products_router)
 app.include_router(admin_staff_router)
 register_error_handlers(app)
 

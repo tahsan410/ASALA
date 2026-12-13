@@ -732,10 +732,94 @@ fieldset.co-card legend { padding: 0 8px; margin-left: -8px; font-size: 17px; fo
 .admin-badge-warn { background: rgba(166, 58, 43, .10); border-color: rgba(166, 58, 43, .30); color: var(--brick) !important; }
 .admin-staff-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 
+/* The product manager. */
+.admin-product-manager { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 30px; align-items: start; }
+.admin-product-manager .admin-product-list ul { max-height: 480px; }
+.admin-inline-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; }
+.admin-hint { font-size: 13px; color: var(--cocoa); }
+
+.admin-product-state {
+  display: inline-block;
+  margin-top: 5px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--sand);
+  font-size: 11px !important;
+  color: var(--cocoa) !important;
+}
+.admin-product-state.is-public { border-color: rgba(90, 106, 70, .40); color: #4a5540 !important; }
+.admin-product-state.is-archived { border-color: rgba(166, 58, 43, .35); color: var(--brick) !important; }
+.admin-product-meta { display: block; margin-top: 4px; font-size: 11px; color: var(--cocoa); }
+
+.admin-new-product, .admin-new-variant {
+  background: var(--cream);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px;
+  margin: 14px 0;
+}
+.admin-new-product h3 { margin: 0 0 12px; font-size: 16px; color: var(--espresso); }
+.admin-new-variant h4 { margin: 0 0 12px; font-size: 14px; color: var(--espresso); }
+
+.admin-editor { display: grid; gap: 22px; }
+.admin-editor-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; justify-content: space-between; }
+.admin-editor-head h2 { margin: 0; font-size: 22px; color: var(--espresso); }
+.admin-editor-head .admin-product-slug { margin: 4px 0 0; }
+.admin-editor-section {
+  background: var(--warm);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 18px;
+}
+.admin-editor-section h3 { margin: 0 0 14px; font-size: 16px; color: var(--espresso); }
+.admin-editor-section .admin-field { margin-bottom: 12px; }
+.admin-editor-section textarea { font: inherit; width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; background: var(--cream); color: var(--espresso); }
+.admin-checkbox { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--espresso); margin-top: 6px; }
+
+.admin-notice {
+  margin: 0;
+  padding: 11px 14px;
+  border-radius: 8px;
+  background: var(--sand);
+  border: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--cocoa);
+  line-height: 1.6;
+}
+
+.admin-variant-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.admin-variant {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--cream);
+}
+.admin-variant.is-archived { opacity: .7; }
+.admin-variant-main { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; align-items: end; }
+.admin-variant-main .admin-field { margin-bottom: 0; }
+.admin-variant-stock { margin: 10px 0 0; font-size: 13px; color: var(--cocoa); }
+
+.admin-stock-form {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--line);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+.admin-stock-form .admin-field { margin-bottom: 0; }
+.admin-stock-form button { grid-column: 1 / -1; justify-self: start; }
+
 @media (max-width: 860px) {
   .admin-app, .admin-login { padding: 22px 16px 50px; }
   .admin-products { grid-template-columns: minmax(0, 1fr); }
   .admin-product-list ul { max-height: 260px; }
+  .admin-product-manager { grid-template-columns: minmax(0, 1fr); }
+  .admin-product-manager .admin-product-list ul { max-height: 260px; }
   .admin-image { grid-template-columns: minmax(0, 1fr); }
   .admin-image-thumb { width: 100%; height: 180px; }
+  .admin-variant-main { grid-template-columns: minmax(0, 1fr); }
+  .admin-stock-form { grid-template-columns: minmax(0, 1fr); }
 }

@@ -9,9 +9,16 @@ import { adminApi } from '../../lib/adminApi.ts';
 import { clearSession, loadSession, saveSession } from '../../lib/adminSession.ts';
 import { hasAdminRole, type AdminImage, type AdminStaffMember } from '../../lib/adminTypes.ts';
 import { canManageStaff, type PermissionCatalogue } from '../../lib/adminPermissions.ts';
+import type {
+  AdminCategoryOption,
+  AdminProduct,
+  AdminProductListItem,
+} from '../../lib/adminProductTypes.ts';
 import { AdminLogin } from './AdminLogin.tsx';
 import { AdminProducts } from './AdminProducts.tsx';
 import { AdminStaffManager } from './AdminStaffManager.tsx';
+import { ProductManager, productPermissions } from './ProductManager.tsx';
+import { mediaPermissions } from './productManagerRules.ts';
 
 type Session = {
   token: string;
@@ -37,9 +44,24 @@ export function AdminApp() {
 
   // The staff area. Only the Owner may open it, so the tab is hidden from
   // everybody else and the server refuses it in any case.
-  const [tab, setTab] = useState<'products' | 'staff'>('products');
+  const [tab, setTab] = useState<'products' | 'manage' | 'staff'>('products');
   const [staffMembers, setStaffMembers] = useState<AdminStaffMember[]>([]);
   const [catalogue, setCatalogue] = useState<PermissionCatalogue | null>(null);
+
+  // The product manager. It is a list of every product in every state, so a
+  // draft and an archived product can always be found again.
+  const [managedProducts, setManagedProducts] = useState<AdminProductListItem[]>([]);
+  const [managedTotal, setManagedTotal] = useState(0);
+  const [managedCategories, setManagedCategories] = useState<AdminCategoryOption[]>([]);
+  const [managedSelected, setManagedSelected] = useState<AdminProduct | null>(null);
+  const [managedSearch, setManagedSearch] = useState('');
+  const [managedLoading, setManagedLoading] = useState(false);
+  const [managedError, setManagedError] = useState<string | null>(null);
+
+  // The pictures of the open product. They have their own API and their own
+  // permissions, so they are kept apart from the product itself.
+  const [managedImages, setManagedImages] = useState<AdminImage[]>([]);
+  const [managedImagesLoading, setManagedImagesLoading] = useState(false);
 
   const token = session?.token ?? null;
 
@@ -116,6 +138,82 @@ export function AdminApp() {
     setCatalogue(permissions);
   }, []);
 
+  const permissions = productPermissions(session?.staff ?? null);
+  const media = mediaPermissions(session?.staff ?? null);
+
+  const loadManagedList = useCallback(
+    async (search: string) => {
+      setManagedLoading(true);
+      try {
+        const client = adminApi;
+        const list = await client.adminProducts({ search: search === '' ? undefined : search, limit: 100 });
+        setManagedProducts(list.items);
+        setManagedTotal(list.total);
+      } finally {
+        setManagedLoading(false);
+      }
+    },
+    [],
+  );
+
+  const loadManagedCategories = useCallback(async () => {
+    const client = adminApi;
+    const list = await client.categories();
+    setManagedCategories(list.items);
+  }, []);
+
+  /**
+   * The pictures of one product.
+   *
+   * The pictures have their own API, so they are fetched on their own and
+   * shown as soon as they arrive. The product itself is never held back by
+   * them.
+   */
+  const loadManagedImages = useCallback(async (productId: string) => {
+    setManagedImagesLoading(true);
+    try {
+      const client = adminApi;
+      const list = await client.images(productId);
+      setManagedImages(list.items);
+    } catch {
+      setManagedImages([]);
+    } finally {
+      setManagedImagesLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!token || !permissions.canView) return;
+    void loadManagedList(managedSearch).catch(() => {
+      setManagedProducts([]);
+      setManagedTotal(0);
+    });
+    void loadManagedCategories().catch(() => setManagedCategories([]));
+  }, [token, permissions.canView, managedSearch, loadManagedList, loadManagedCategories]);
+
+  const openProduct = useCallback(async (productId: string) => {
+    const client = adminApi;
+    const product = await client.product(productId);
+    setManagedSelected(product);
+    // The pictures are fetched on their own, so the editor opens right away.
+    void loadManagedImages(productId);
+  }, [loadManagedImages]);
+
+  /** A picture is changed or removed: the list is read again. */
+  const refreshManagedImages = useCallback(async () => {
+    if (!managedSelected) return;
+    await loadManagedImages(managedSelected.id);
+  }, [loadManagedImages, managedSelected]);
+
+  /** Replaces the open product after a write, so the editor never drifts. */
+  const refreshSelected = useCallback(async (product: AdminProduct) => {
+    setManagedSelected(product);
+  }, []);
+
+  const refreshManaged = useCallback(async () => {
+    await loadManagedList(managedSearch);
+  }, [loadManagedList, managedSearch]);
+
   const owner = session?.staff ? canManageStaff(session.staff) : false;
 
   useEffect(() => {
@@ -158,6 +256,15 @@ export function AdminApp() {
         >
           পণ্য
         </button>
+        {permissions.canView ? (
+          <button
+            type="button"
+            className={'admin-tab' + (tab === 'manage' ? ' is-active' : '')}
+            onClick={() => setTab('manage')}
+          >
+            পণ্য ব্যবস্থাপনা
+          </button>
+        ) : null}
         {owner ? (
           <button
             type="button"
@@ -189,6 +296,85 @@ export function AdminApp() {
           onReactivate={async (staffId, reason) => {
             await adminApi.reactivateStaff(staffId, reason);
             await loadStaff();
+          }}
+        />
+      ) : tab === 'manage' ? (
+        <ProductManager
+          products={managedProducts}
+          total={managedTotal}
+          categories={managedCategories}
+          selected={managedSelected}
+          loading={managedLoading}
+          canView={permissions.canView}
+          canCreate={permissions.canCreate}
+          canUpdate={permissions.canUpdate}
+          canArchive={permissions.canArchive}
+          canAdjustStock={permissions.canAdjustStock}
+          canViewImages={media.canViewImages}
+          canUploadImages={media.canUploadImages}
+          canUpdateImages={media.canUpdateImages}
+          canDeleteImages={media.canDeleteImages}
+          images={managedImages}
+          imagesLoading={managedImagesLoading}
+          onSearch={setManagedSearch}
+          onRefresh={() => void refreshManaged()}
+          onSelect={(productId) => {
+            void openProduct(productId).catch((cause) => setManagedError(String(cause)));
+          }}
+          onCreate={async (input) => {
+            const product = await adminApi.createProduct(input);
+            await refreshManaged();
+            await refreshSelected(product);
+          }}
+          onUpdate={async (productId, input) => {
+            const product = await adminApi.updateProduct(productId, input);
+            await refreshManaged();
+            await refreshSelected(product);
+          }}
+          onActivate={async (productId) => {
+            const product = await adminApi.activateProduct(productId);
+            await refreshManaged();
+            await refreshSelected(product);
+          }}
+          onDeactivate={async (productId) => {
+            const product = await adminApi.deactivateProduct(productId);
+            await refreshManaged();
+            await refreshSelected(product);
+          }}
+          onArchive={async (productId) => {
+            const product = await adminApi.archiveProduct(productId);
+            await refreshManaged();
+            await refreshSelected(product);
+          }}
+          onCreateVariant={async (productId, input) => {
+            const product = await adminApi.createVariant(productId, input);
+            await refreshSelected(product);
+          }}
+          onUpdateVariant={async (productId, variantId, input) => {
+            const product = await adminApi.updateVariant(productId, variantId, input);
+            await refreshSelected(product);
+          }}
+          onArchiveVariant={async (productId, variantId) => {
+            const product = await adminApi.archiveVariant(productId, variantId);
+            await refreshSelected(product);
+          }}
+          onAdjustStock={async (productId, variantId, input) => {
+            await adminApi.adjustStock(productId, variantId, input);
+            const product = await adminApi.product(productId);
+            await refreshManaged();
+            await refreshSelected(product);
+          }}
+          onUploadImage={async (productId, file, altText) => {
+            await adminApi.uploadImage(productId, file, altText);
+            await refreshManagedImages();
+          }}
+          onUpdateImage={async (productId, imageId, change) => {
+            await adminApi.updateImage(productId, imageId, change);
+            await refreshManagedImages();
+          }}
+          onDeleteImage={async (productId, imageId) => {
+            await adminApi.deleteImage(productId, imageId);
+            await refreshManagedImages();
           }}
         />
       ) : (

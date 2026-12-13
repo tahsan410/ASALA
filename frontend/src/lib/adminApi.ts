@@ -11,6 +11,23 @@ import { loadSession } from './adminSession.ts';
 import { API_BASE_URL } from './config.ts';
 import { parseImage, parseImageList, parseStaff, parseStaffList, parseStaffMember, parsePermissionUpdate, type AdminImage, type AdminImageList, type AdminStaff, type AdminStaffList, type AdminStaffMember, type AdminPermissionUpdate } from './adminTypes.ts';
 import { parsePermissionCatalogue, type PermissionCatalogue } from './adminPermissions.ts';
+import {
+  parseAdminCategoryList,
+  parseAdminProduct,
+  parseAdminProductList,
+  parseAdminProductState,
+  parseAdminStockAdjustment,
+  type AdminCategoryList,
+  type AdminProduct,
+  type AdminProductCreateInput,
+  type AdminProductList,
+  type AdminProductState,
+  type AdminProductUpdateInput,
+  type AdminStockAdjustment,
+  type AdminStockAdjustmentInput,
+  type AdminVariantCreateInput,
+  type AdminVariantUpdateInput,
+} from './adminProductTypes.ts';
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -77,6 +94,23 @@ export function createAdminApi(options: { baseUrl: string; fetchImpl?: FetchLike
       throw new ApiError('http', `The server answered ${response.status}`, response.status, code, body);
     }
     return data;
+  }
+
+  /**
+   * The answer to a lifecycle change: the product as it is now.
+   *
+   * The server answers with the whole product, so the editor never has to
+   * guess what the state is after a change.
+   */
+  async function productState(
+    productId: string,
+    action: 'activate' | 'deactivate' | 'archive',
+  ): Promise<AdminProduct> {
+    const state = parseAdminProductState(
+      await exchange('POST', `/api/admin/products/${encodeURIComponent(productId)}/${action}`),
+    );
+    if (!state) throw new ApiError('parse', 'The server did not send a valid product');
+    return state.product;
   }
 
   return {
@@ -160,6 +194,135 @@ export function createAdminApi(options: { baseUrl: string; fetchImpl?: FetchLike
 
     async deleteImage(productId: string, imageId: string): Promise<void> {
       await exchange('DELETE', `/api/admin/products/${encodeURIComponent(productId)}/images/${encodeURIComponent(imageId)}`);
+    },
+
+    // ---- the product manager -----------------------------------------------------------------
+
+    /**
+     * Every product, in every state.
+     *
+     * This is the admin list, not the catalogue: it shows drafts and archived
+     * products too, so an admin can always find a product again.
+     */
+    async adminProducts(params: {
+      search?: string;
+      categoryId?: string;
+      includeArchived?: boolean;
+      onlyActive?: boolean;
+      limit?: number;
+      offset?: number;
+    } = {}): Promise<AdminProductList> {
+      const query = new URLSearchParams();
+      if (params.search) query.set('search', params.search);
+      if (params.categoryId) query.set('category_id', params.categoryId);
+      if (params.includeArchived !== undefined) query.set('include_archived', String(params.includeArchived));
+      if (params.onlyActive !== undefined) query.set('only_active', String(params.onlyActive));
+      if (params.limit !== undefined) query.set('limit', String(params.limit));
+      if (params.offset !== undefined) query.set('offset', String(params.offset));
+      const suffix = query.toString();
+      return parseAdminProductList(await exchange('GET', `/api/admin/products${suffix ? `?${suffix}` : ''}`));
+    },
+
+    /** The categories a product may be put in. Read-only in the browser. */
+    async categories(): Promise<AdminCategoryList> {
+      return parseAdminCategoryList(await exchange('GET', '/api/admin/products/categories'));
+    },
+
+    /** One product, with its variants and its pictures. */
+    async product(productId: string): Promise<AdminProduct> {
+      const product = parseAdminProduct(await exchange('GET', `/api/admin/products/${encodeURIComponent(productId)}`));
+      if (!product) throw new ApiError('parse', 'The server did not send a valid product');
+      return product;
+    },
+
+    /** Create one product. It starts inactive. */
+    async createProduct(input: AdminProductCreateInput): Promise<AdminProduct> {
+      const product = parseAdminProduct(await exchange('POST', '/api/admin/products', { body: input }));
+      if (!product) throw new ApiError('parse', 'The server did not send a valid product');
+      return product;
+    },
+
+    /**
+     * Change the editable fields of one product.
+     *
+     * The lifecycle is not part of this: an archived product refuses an
+     * ordinary edit, so an edit can never bring it back.
+     */
+    async updateProduct(productId: string, input: AdminProductUpdateInput): Promise<AdminProduct> {
+      const product = parseAdminProduct(
+        await exchange('PATCH', `/api/admin/products/${encodeURIComponent(productId)}`, { body: input }),
+      );
+      if (!product) throw new ApiError('parse', 'The server did not send a valid product');
+      return product;
+    },
+
+    /** Make one product visible on the storefront. */
+    async activateProduct(productId: string): Promise<AdminProduct> {
+      return productState(productId, 'activate');
+    },
+
+    /** Hide one product from the storefront. It stays in the admin. */
+    async deactivateProduct(productId: string): Promise<AdminProduct> {
+      return productState(productId, 'deactivate');
+    },
+
+    /** Archive one product and all of its variants. Nothing is deleted. */
+    async archiveProduct(productId: string): Promise<AdminProduct> {
+      return productState(productId, 'archive');
+    },
+
+    /** Add one sellable variant to a product. */
+    async createVariant(productId: string, input: AdminVariantCreateInput): Promise<AdminProduct> {
+      const product = parseAdminProduct(
+        await exchange('POST', `/api/admin/products/${encodeURIComponent(productId)}/variants`, { body: input }),
+      );
+      if (!product) throw new ApiError('parse', 'The server did not send a valid product');
+      return product;
+    },
+
+    /** Change one variant. A price change is written to the price history. */
+    async updateVariant(productId: string, variantId: string, input: AdminVariantUpdateInput): Promise<AdminProduct> {
+      const product = parseAdminProduct(
+        await exchange('PATCH', `/api/admin/products/${encodeURIComponent(productId)}/variants/${encodeURIComponent(variantId)}`, {
+          body: input,
+        }),
+      );
+      if (!product) throw new ApiError('parse', 'The server did not send a valid product');
+      return product;
+    },
+
+    /**
+     * Archive one variant. The row is never deleted.
+     *
+     * The answer is the product as it is now, so the editor stays in step with
+     * the server.
+     */
+    async archiveVariant(productId: string, variantId: string): Promise<AdminProduct> {
+      const state = parseAdminProductState(
+        await exchange('DELETE', `/api/admin/products/${encodeURIComponent(productId)}/variants/${encodeURIComponent(variantId)}`),
+      );
+      if (!state) throw new ApiError('parse', 'The server did not send a valid product');
+      return state.product;
+    },
+
+    /**
+     * Change the stock of one variant.
+     *
+     * The stock is a FIFO ledger: the browser says how much moves and which
+     * way, and the server works out which lots are used.
+     */
+    async adjustStock(
+      productId: string,
+      variantId: string,
+      input: AdminStockAdjustmentInput,
+    ): Promise<AdminStockAdjustment> {
+      const adjustment = parseAdminStockAdjustment(
+        await exchange('POST', `/api/admin/products/${encodeURIComponent(productId)}/variants/${encodeURIComponent(variantId)}/stock-adjustments`, {
+          body: input,
+        }),
+      );
+      if (!adjustment) throw new ApiError('parse', 'The server did not send a valid adjustment');
+      return adjustment;
     },
 
     // ---- the staff area (Owner only) ------------------------------------------------------
