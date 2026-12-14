@@ -40,7 +40,12 @@ export const OWNER_ONLY_PERMISSION_CODES: readonly string[] = [
   'audit.view',
 ];
 
-/** The codes that M6 hands out to ordinary staff members. */
+/**
+ * The codes that may be offered to an ordinary staff member.
+ *
+ * The server is the authority (`backend/app/admin/permissions.py`); this list
+ * mirrors it so the Owner never picks a code that the server then refuses.
+ */
 export const GRANTABLE_PERMISSION_CODES: readonly string[] = [
   'products.view',
   'products.create',
@@ -54,7 +59,21 @@ export const GRANTABLE_PERMISSION_CODES: readonly string[] = [
   'media.upload',
   'media.update',
   'media.delete',
+  'orders.view',
+  'orders.update',
+  'orders.cancel',
+  'payments.view',
+  'payments.verify',
 ];
+
+/**
+ * The codes that exist but may not be granted yet.
+ *
+ * `shipments.manage` is held back: the shipment work is not part of M8, so the
+ * code is not offered. The server refuses it as well, so offering it would
+ * only let the Owner pick something that then fails.
+ */
+export const RESERVED_PERMISSION_CODES: readonly string[] = ['shipments.manage'];
 
 /** True when the code may only sit on the Owner's account. */
 export function isOwnerOnlyPermission(code: string): boolean {

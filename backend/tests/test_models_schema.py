@@ -42,6 +42,8 @@ EXPECTED_TABLES = {
     "order_reward_margin_check_lines", "reward_release_events", "reward_return_reviews",
     # audit and settings
     "audit_logs", "app_settings",
+    # public tracking rate limit (migration 0005_tracking_rate_limit)
+    "tracking_failures",
 }
 
 

@@ -1,0 +1,204 @@
+# The tracking retention cleanup.
+#
+# WHY THIS FILE IS NOT ENABLED
+#
+# The `schedule:` block below is COMMENTED OUT on purpose. A scheduled
+# workflow in this repository would run against the production database, and
+# no production database URL has been created, stored or authorised. The
+# owner must review the cost analysis in
+# `docs/TRACKING_RETENTION_OPERATIONS.md` and uncomment the schedule as a
+# separate, explicit step.
+#
+# Until then this workflow can only be run BY HAND, and the hand-run path
+# refuses to touch production. See "The safety gate" below.
+#
+# WHAT IT DOES
+#
+# It runs the existing cleanup command against the configured database:
+#
+#     python -m app.tracking.retention_sweep
+#
+# The command deletes only the `tracking_failures` rows that have aged out.
+# It touches no other table. It takes an advisory lock so two sweeps cannot
+# overlap. Its exit code is the signal: 0 ran, 1 failed, 2 bad configuration,
+# 3 another sweep was running.
+#
+# THE COST
+#
+# GitHub rounds each JOB up to the nearest whole minute, so a job that
+# finishes in 8 seconds still costs a minute. On the GitHub Free plan a
+# private repository gets $12 of included compute per month, which is
+# 2,000 Linux 2-core minutes at $0.006 a minute.
+#
+#   every 10 minutes  ->  4,320 minutes  ->  $25.92/month  (OVER the $12)
+#   every 30 minutes  ->  1,440 minutes  ->   $8.64/month  (within the $12)
+#   every 60 minutes  ->    720 minutes  ->   $4.32/month  (within the $12)
+#
+# A 10-minute schedule therefore does NOT fit the included allowance on a
+# private repository, and a repository with no payment method on file has its
+# runs BLOCKED once the allowance is spent - the cleanup would stop without
+# anyone being told. The schedule is left commented out for that reason.
+#
+# WHY ONE JOB
+#
+# Billing rounds each job separately, so a workflow with three jobs costs
+# three minutes even if all three finish in eight seconds each. Everything
+# therefore happens in ONE job.
+#
+# WHY THE MINIMAL DEPENDENCIES
+#
+# The sweep only needs SQLAlchemy, pydantic-settings and psycopg. Installing
+# the full requirements.txt would also pull in FastAPI, Pillow, Cloudinary
+# and cryptography, which roughly doubles the install time for no benefit.
+# The minimal set installs in about half the time.
+#
+# WHAT NEVER APPEARS IN THE LOGS
+#
+# The database URL is read from a repository secret and passed as an
+# environment variable. GitHub masks secret values in the logs. The sweep
+# itself prints only counts and settings, and it redacts any exception
+# message before printing it, so a connection string that appears inside an
+# error cannot reach the log. No order number, phone number or hash is ever
+# printed by the command.
+
+name: Tracking retention sweep
+
+on:
+  # The schedule is deliberately not active. See the header and
+  # docs/TRACKING_RETENTION_OPERATIONS.md before enabling it.
+  #
+  # schedule:
+  #   # Every 30 minutes, off the top of the hour to avoid GitHub's peak
+  #   # load. Every 30 minutes is the shortest interval that fits the
+  #   # GitHub Free included allowance for a private repository.
+  #   - cron: '7,37 * * * *'
+
+  # A manual run. This is the only way this workflow can run today.
+  workflow_dispatch:
+    inputs:
+      database_url:
+        description: >-
+          The database to sweep. Leave empty to use the repository secret
+          ASALA_DATABASE_URL. A value given here is used instead of the
+          secret, which is how a local or disposable database is tested.
+        required: false
+        type: string
+      dry_run:
+        description: "Report what would be deleted and change nothing."
+        required: false
+        default: false
+        type: boolean
+
+# At most one sweep runs at a time, and a running sweep is NEVER cancelled.
+# Cancelling a half-finished sweep would be worse than letting it finish.
+concurrency:
+  group: tracking-retention-sweep
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sweep:
+    # One job only. Billing rounds each job up to a whole minute.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    env:
+      # The retention in hours. It may never be shorter than the rate-limit
+      # window, and the command refuses anything below the one-hour floor.
+      ASALA_TRACKING_RETENTION_HOURS: "24"
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      # The sweep needs three packages, not the whole application.
+      - name: Install the sweep dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --quiet \
+            "sqlalchemy>=2.0,<3" \
+            "pydantic-settings>=2.6,<3" \
+            "psycopg[binary]>=3.2.3,<4"
+
+      # The safety gate.
+      #
+      # A manual run may be pointed at a disposable database by typing the
+      # URL into the `database_url` input. A manual run with no URL uses the
+      # repository secret, and that path is refused here unless the owner
+      # has explicitly allowed it by setting the ALLOW_PRODUCTION variable
+      # on the repository to the exact value `yes`.
+      #
+      # The point is that this workflow cannot reach production by accident.
+      # Merely adding the secret to the repository is not enough: the sweep
+      # still refuses until the owner has taken the second, deliberate step
+      # of setting ALLOW_PRODUCTION.
+      - name: Resolve the database URL
+        id: database
+        env:
+          # The secret is only read when the owner has allowed production.
+          # When it is empty the manual run must supply its own URL.
+          SECRET_DATABASE_URL: ${{ secrets.ASALA_DATABASE_URL }}
+          # Set this repository variable to `yes` to allow a run to use the
+          # secret. It is deliberately NOT a secret, so it is visible and
+          # auditable in the repository settings.
+          ALLOW_PRODUCTION: ${{ vars.ALLOW_PRODUCTION }}
+          INPUT_DATABASE_URL: ${{ inputs.database_url }}
+        run: |
+          set -eu
+
+          if [ -n "${INPUT_DATABASE_URL:-}" ]; then
+            # A manual run with its own URL. This is the path a local or
+            # disposable database test takes. It never touches the secret.
+            echo "url=${INPUT_DATABASE_URL}" >> "$GITHUB_OUTPUT"
+            echo "source=manual-input" >> "$GITHUB_OUTPUT"
+            echo "Using the database URL given in the run input."
+            exit 0
+          fi
+
+          if [ "${ALLOW_PRODUCTION:-}" = "yes" ]; then
+            if [ -z "${SECRET_DATABASE_URL:-}" ]; then
+              echo "::error::ALLOW_PRODUCTION is 'yes' but the ASALA_DATABASE_URL secret is empty."
+              exit 1
+            fi
+            echo "url=${SECRET_DATABASE_URL}" >> "$GITHUB_OUTPUT"
+            echo "source=repository-secret" >> "$GITHUB_OUTPUT"
+            echo "Using the repository secret. The URL is not printed."
+            exit 0
+          fi
+
+          echo "::error::This run was refused. Supply a database URL in the run input to test against a" \
+               "disposable database, or set the ALLOW_PRODUCTION repository variable to 'yes' to allow" \
+               "the ASALA_DATABASE_URL secret to be used."
+          exit 1
+
+      - name: Run the sweep
+        working-directory: backend
+        env:
+          ASALA_DATABASE_URL: ${{ steps.database.outputs.url }}
+        run: |
+          set -eu
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            echo "Dry run: nothing will be deleted."
+            python -m app.tracking.retention_sweep --dry-run
+          else
+            python -m app.tracking.retention_sweep
+          fi
+
+      # The exit code of the command is the signal, and the command exits
+      # non-zero on a failure. `set -e` above has already turned a failure
+      # into a failed step, so the run turns red and the notification fires.
+      # This step only adds the explanation.
+      - name: Explain the result
+        if: always()
+        env:
+          SWEEP_SOURCE: ${{ steps.database.outputs.source }}
+        run: |
+          echo "The sweep ran against the database from: ${SWEEP_SOURCE:-unknown}."
+          echo "The command's exit code is the signal: 0 ran, 1 failed, 2 bad configuration,"
+          echo "3 another sweep was already running."

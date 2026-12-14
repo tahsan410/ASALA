@@ -732,6 +732,80 @@ fieldset.co-card legend { padding: 0 8px; margin-left: -8px; font-size: 17px; fo
 .admin-badge-warn { background: rgba(166, 58, 43, .10); border-color: rgba(166, 58, 43, .30); color: var(--brick) !important; }
 .admin-staff-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 
+/* The order manager. */
+.admin-orders { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 30px; align-items: start; }
+
+.admin-order-list {
+  background: var(--warm);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+}
+.admin-order-list ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 560px; overflow-y: auto; }
+.admin-order-button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+}
+.admin-order-button:hover { background: var(--sand); }
+.admin-order-button.is-selected { background: var(--sand); border-color: var(--line); }
+.admin-order-number { display: block; font-size: 14px; font-weight: 600; color: var(--espresso); }
+.admin-order-status { display: block; font-size: 12px; color: var(--cocoa); }
+.admin-order-customer { display: block; font-size: 13px; color: var(--cocoa); }
+.admin-order-total { display: block; font-size: 13px; font-weight: 600; color: var(--espresso); }
+
+.admin-order-pager { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; font-size: 13px; color: var(--cocoa); }
+
+.admin-order-full { background: var(--warm); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+.admin-order-header { display: flex; align-items: baseline; gap: 12px; margin-bottom: 16px; }
+.admin-order-header h2 { margin: 0; font-size: 20px; color: var(--espresso); }
+
+.admin-order-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 0 0 22px; }
+.admin-order-facts dt { font-size: 12px; color: var(--cocoa); margin-bottom: 2px; }
+.admin-order-facts dd { margin: 0; font-size: 14px; color: var(--espresso); }
+
+.admin-order-items table { width: 100%; border-collapse: collapse; margin-bottom: 22px; }
+.admin-order-items th,
+.admin-order-items td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 14px; color: var(--espresso); }
+.admin-order-items th { font-size: 12px; color: var(--cocoa); font-weight: 600; }
+
+.admin-order-money dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 0 0 22px; }
+.admin-order-money dt { font-size: 12px; color: var(--cocoa); margin-bottom: 2px; }
+.admin-order-money dd { margin: 0; font-size: 14px; color: var(--espresso); }
+
+.admin-order-payments ul,
+.admin-order-events ul,
+.admin-order-notes ul { list-style: none; margin: 0 0 22px; padding: 0; display: grid; gap: 8px; }
+.admin-order-payments li,
+.admin-order-events li,
+.admin-order-notes li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  background: var(--sand);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--espresso);
+}
+.admin-order-payment-method { font-weight: 600; }
+.admin-order-payment-trx { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.admin-order-payment-reason { color: var(--brick); }
+.admin-order-event-type { font-weight: 600; }
+.admin-order-event-actor,
+.admin-order-note-staff { color: var(--cocoa); }
+.admin-order-notes h3,
+.admin-order-events h3,
+.admin-order-payments h3,
+.admin-order-money h3,
+.admin-order-items h3 { font-size: 15px; color: var(--espresso); margin: 0 0 10px; }
+
 /* The product manager. */
 .admin-product-manager { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 30px; align-items: start; }
 .admin-product-manager .admin-product-list ul { max-height: 480px; }
@@ -822,4 +896,108 @@ fieldset.co-card legend { padding: 0 8px; margin-left: -8px; font-size: 17px; fo
   .admin-image-thumb { width: 100%; height: 180px; }
   .admin-variant-main { grid-template-columns: minmax(0, 1fr); }
   .admin-stock-form { grid-template-columns: minmax(0, 1fr); }
+  .admin-orders { grid-template-columns: minmax(0, 1fr); }
+  .admin-order-list ul { max-height: 260px; }
+}
+
+/* ---- the public order-tracking page ------------------------------------- */
+.tracking-page { max-width: 760px; margin: 0 auto; padding: 28px 28px 70px; }
+.tracking-head { margin-bottom: 22px; }
+.tracking-head h1 { font-size: clamp(26px, 3.2vw, 36px); font-weight: 600; color: var(--espresso); margin: 4px 0 10px; }
+.tracking-lead { font-size: 15px; color: var(--cocoa); margin: 0; }
+
+.tracking-form {
+  background: var(--warm);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 22px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+  align-items: end;
+  margin-bottom: 22px;
+}
+.tracking-field { display: grid; gap: 6px; }
+.tracking-field label { font-size: 13px; color: var(--cocoa); }
+.tracking-field input {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  padding: 11px 12px;
+  font-size: 15px;
+  color: var(--espresso);
+  font-family: inherit;
+  width: 100%;
+}
+.tracking-field input:focus { outline: 2px solid var(--terracotta); outline-offset: 1px; }
+.tracking-form button { grid-column: 1 / -1; justify-self: start; }
+
+.tracking-result { display: grid; gap: 16px; }
+.tracking-result-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: var(--warm);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px 20px;
+}
+.tracking-result-number { font-size: 20px; font-weight: 600; color: var(--espresso); letter-spacing: .5px; }
+.tracking-result-status { margin-left: 12px; font-size: 13px; color: var(--cocoa); }
+.tracking-result-date { font-size: 13px; color: var(--cocoa); }
+
+.tracking-card {
+  background: var(--warm);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 20px;
+}
+.tracking-card h2 { font-size: 16px; font-weight: 600; color: var(--espresso); margin: 0 0 12px; }
+.tracking-items { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 8px; }
+.tracking-items li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 14px; color: var(--espresso); }
+.tracking-items small { display: block; font-size: 12px; color: var(--cocoa); }
+.tracking-money { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 0; }
+.tracking-money dt { font-size: 12px; color: var(--cocoa); margin-bottom: 2px; }
+.tracking-money dd { margin: 0; font-size: 14px; color: var(--espresso); }
+.tracking-total dt, .tracking-total dd { font-weight: 600; font-size: 16px; }
+.tracking-zone { margin: 0; font-size: 14px; color: var(--espresso); }
+
+@media (max-width: 640px) {
+  .tracking-page { padding: 20px 16px 50px; }
+  .tracking-form { padding: 16px; grid-template-columns: minmax(0, 1fr); }
+  .tracking-result-head { flex-direction: column; align-items: flex-start; gap: 6px; }
+}
+
+/* ---- the admin order write actions -------------------------------------- */
+.admin-order-actions {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px dashed var(--line);
+}
+.admin-order-actions h3 { font-size: 15px; color: var(--espresso); margin: 0 0 12px; }
+.admin-action-row { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+.admin-action-block {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+  align-items: end;
+  padding: 14px 0;
+  border-top: 1px dashed var(--line);
+}
+.admin-action-block .admin-field { margin-bottom: 0; }
+.admin-action-block button { justify-self: start; }
+.admin-note-hint { font-size: 13px; color: var(--cocoa); margin: 0 0 10px; }
+.admin-payment-action {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 0;
+}
+.admin-payment-action .admin-field { flex: 1 1 220px; }
+
+@media (max-width: 640px) {
+  .admin-action-block { grid-template-columns: minmax(0, 1fr); }
 }

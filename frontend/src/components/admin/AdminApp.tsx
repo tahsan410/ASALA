@@ -8,17 +8,25 @@ import { useCallback, useEffect, useState } from 'react';
 import { adminApi } from '../../lib/adminApi.ts';
 import { clearSession, loadSession, saveSession } from '../../lib/adminSession.ts';
 import { hasAdminRole, type AdminImage, type AdminStaffMember } from '../../lib/adminTypes.ts';
-import { canManageStaff, type PermissionCatalogue } from '../../lib/adminPermissions.ts';
+import { canManageStaff, hasPermission, type PermissionCatalogue } from '../../lib/adminPermissions.ts';
 import type {
   AdminCategoryOption,
   AdminProduct,
   AdminProductListItem,
 } from '../../lib/adminProductTypes.ts';
+import type {
+  AdminOrder,
+  AdminOrderListItem,
+  AdminOrderStatus,
+} from '../../lib/adminOrderTypes.ts';
+import type { AdminCancelReason } from '../../lib/adminOrderActionTypes.ts';
 import { AdminLogin } from './AdminLogin.tsx';
+import { AdminOrders } from './AdminOrders.tsx';
 import { AdminProducts } from './AdminProducts.tsx';
 import { AdminStaffManager } from './AdminStaffManager.tsx';
 import { ProductManager, productPermissions } from './ProductManager.tsx';
 import { mediaPermissions } from './productManagerRules.ts';
+import { orderWriteErrorMessage, type OrderWritePermissions } from './orderWriteRules.ts';
 
 type Session = {
   token: string;
@@ -44,7 +52,7 @@ export function AdminApp() {
 
   // The staff area. Only the Owner may open it, so the tab is hidden from
   // everybody else and the server refuses it in any case.
-  const [tab, setTab] = useState<'products' | 'manage' | 'staff'>('products');
+  const [tab, setTab] = useState<'products' | 'manage' | 'staff' | 'orders'>('products');
   const [staffMembers, setStaffMembers] = useState<AdminStaffMember[]>([]);
   const [catalogue, setCatalogue] = useState<PermissionCatalogue | null>(null);
 
@@ -62,6 +70,24 @@ export function AdminApp() {
   // permissions, so they are kept apart from the product itself.
   const [managedImages, setManagedImages] = useState<AdminImage[]>([]);
   const [managedImagesLoading, setManagedImagesLoading] = useState(false);
+
+  // The order manager. The list is every order in every state, with the search
+  // and the filters. The open order is kept apart, because the detail is a
+  // bigger answer than the list.
+  const [orders, setOrders] = useState<AdminOrderListItem[]>([]);
+  const [ordersTotal, setOrdersTotal] = useState(0);
+  const [ordersLimit] = useState(50);
+  const [ordersOffset, setOrdersOffset] = useState(0);
+  const [orderSearch, setOrderSearch] = useState('');
+  const [orderStatus, setOrderStatus] = useState<AdminOrderStatus | ''>('');
+  const [ordersLoading, setOrdersLoading] = useState(false);
+  const [ordersError, setOrdersError] = useState<string | null>(null);
+  const [selectedOrder, setSelectedOrder] = useState<AdminOrder | null>(null);
+  const [selectedOrderLoading, setSelectedOrderLoading] = useState(false);
+  // The write actions. The error is shown next to the buttons, and the busy
+  // flag stops a second press while a write is running.
+  const [orderActionBusy, setOrderActionBusy] = useState(false);
+  const [orderActionError, setOrderActionError] = useState<string | null>(null);
 
   const token = session?.token ?? null;
 
@@ -214,7 +240,94 @@ export function AdminApp() {
     await loadManagedList(managedSearch);
   }, [loadManagedList, managedSearch]);
 
+  /**
+   * The order list.
+   *
+   * A failure empties the list and shows the message. It never leaves a stale
+   * order on screen, because an old order next to a new answer is worse than
+   * no order at all.
+   */
+  const loadOrders = useCallback(
+    async (search: string, status: AdminOrderStatus | '', offset: number) => {
+      setOrdersLoading(true);
+      setOrdersError(null);
+      try {
+        const client = adminApi;
+        const list = await client.adminOrders({
+          search: search === '' ? undefined : search,
+          status: status === '' ? undefined : status,
+          limit: ordersLimit,
+          offset,
+        });
+        setOrders(list.items);
+        setOrdersTotal(list.total);
+        setOrdersOffset(offset);
+      } catch (cause) {
+        setOrders([]);
+        setOrdersTotal(0);
+        setOrdersError(cause instanceof Error ? cause.message : 'অর্ডার আনা যায়নি।');
+      } finally {
+        setOrdersLoading(false);
+      }
+    },
+    [ordersLimit],
+  );
+
+  /** One order in full. */
+  const openOrder = useCallback(async (orderId: string) => {
+    setSelectedOrderLoading(true);
+    try {
+      const client = adminApi;
+      setSelectedOrder(await client.adminOrder(orderId));
+    } catch {
+      setSelectedOrder(null);
+    } finally {
+      setSelectedOrderLoading(false);
+    }
+  }, []);
+
+  /**
+   * One order write.
+   *
+   * The order is read again after every write, so the screen never drifts from
+   * the server: the answer of a write is thin, and the detail is the truth.
+   * A refusal shows the server's own code, so the person sees why it failed.
+   */
+  const runOrderAction = useCallback(
+    async (action: () => Promise<unknown>, orderId?: string) => {
+      setOrderActionBusy(true);
+      setOrderActionError(null);
+      try {
+        await action();
+        if (orderId) {
+          const client = adminApi;
+          setSelectedOrder(await client.adminOrder(orderId));
+        }
+        await loadOrders(orderSearch, orderStatus, ordersOffset);
+      } catch (cause) {
+        const code =
+          cause && typeof cause === 'object' && 'code' in cause
+            ? String((cause as { code?: unknown }).code ?? '')
+            : null;
+        setOrderActionError(
+          orderWriteErrorMessage(code, 'কাজটি করা যায়নি। আবার চেষ্টা করুন।'),
+        );
+      } finally {
+        setOrderActionBusy(false);
+      }
+    },
+    [loadOrders, orderSearch, orderStatus, ordersOffset],
+  );
+
+  const orderPermissions: OrderWritePermissions = {
+    canView: hasPermission(session?.staff ?? null, 'orders.view'),
+    canUpdate: hasPermission(session?.staff ?? null, 'orders.update'),
+    canCancel: hasPermission(session?.staff ?? null, 'orders.cancel'),
+    canVerifyPayments: hasPermission(session?.staff ?? null, 'payments.verify'),
+  };
+
   const owner = session?.staff ? canManageStaff(session.staff) : false;
+  const canViewOrders = hasPermission(session?.staff ?? null, 'orders.view');
 
   useEffect(() => {
     if (!token || !owner) return;
@@ -265,6 +378,18 @@ export function AdminApp() {
             পণ্য ব্যবস্থাপনা
           </button>
         ) : null}
+        {canViewOrders ? (
+          <button
+            type="button"
+            className={'admin-tab' + (tab === 'orders' ? ' is-active' : '')}
+            onClick={() => {
+              setTab('orders');
+              void loadOrders(orderSearch, orderStatus, ordersOffset);
+            }}
+          >
+            অর্ডার
+          </button>
+        ) : null}
         {owner ? (
           <button
             type="button"
@@ -276,7 +401,45 @@ export function AdminApp() {
         ) : null}
       </nav>
 
-      {tab === 'staff' && owner ? (
+      {tab === 'orders' && canViewOrders ? (
+        <AdminOrders
+          orders={orders}
+          total={ordersTotal}
+          limit={ordersLimit}
+          offset={ordersOffset}
+          loading={ordersLoading}
+          error={ordersError}
+          selected={selectedOrder}
+          selectedLoading={selectedOrderLoading}
+          filters={{ search: orderSearch, status: orderStatus }}
+          onFiltersChange={(next) => {
+            setOrderSearch(next.search);
+            setOrderStatus(next.status);
+            void loadOrders(next.search, next.status, 0);
+          }}
+          onSelect={(orderId) => void openOrder(orderId)}
+          onPage={(offset) => void loadOrders(orderSearch, orderStatus, offset)}
+          permissions={orderPermissions}
+          actionBusy={orderActionBusy}
+          actionError={orderActionError}
+          actions={{
+            onConfirm: async (orderId) =>
+              runOrderAction(() => adminApi.confirmOrder(orderId), orderId),
+            onChangeStatus: async (orderId, status) =>
+              runOrderAction(() => adminApi.changeOrderStatus(orderId, status), orderId),
+            onCancel: async (orderId, reasonCode: AdminCancelReason, note) =>
+              runOrderAction(() => adminApi.cancelOrder(orderId, reasonCode, note || undefined), orderId),
+            onDeliver: async (orderId) =>
+              runOrderAction(() => adminApi.deliverOrder(orderId), orderId),
+            onAddNote: async (orderId, note) =>
+              runOrderAction(() => adminApi.addOrderNote(orderId, note), orderId),
+            onVerifyPayment: async (paymentId) =>
+              runOrderAction(() => adminApi.verifyPayment(paymentId)),
+            onRejectPayment: async (paymentId, reason) =>
+              runOrderAction(() => adminApi.rejectPayment(paymentId, reason)),
+          }}
+        />
+      ) : tab === 'staff' && owner ? (
         <AdminStaffManager
           staff={staffMembers}
           catalogue={catalogue}

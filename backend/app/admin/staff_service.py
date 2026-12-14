@@ -113,7 +113,7 @@ def _validate_permission_codes(codes: list[str], *, for_owner: bool) -> list[str
     The reserved check does not depend on `for_owner`. That is the point: a
     grant is refused because the code may not be granted yet, not because of
     who is asking. When the milestone arrives the code moves into
-    `M6_PERMISSION_CODES` and it becomes grantable, with nothing else to
+    `GRANTABLE_STAFF_PERMISSION_CODES` and it becomes grantable, with nothing else to
     change.
     """
     unknown = unknown_permissions(codes)

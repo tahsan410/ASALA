@@ -44,3 +44,5 @@ backend/_journey*.txt
 frontend/_probe_*.mjs
 frontend/_keys.mjs
 frontend/_trace_*.mjs
+# The screenshots the optional browser journeys write.
+frontend/e2e/_shots/

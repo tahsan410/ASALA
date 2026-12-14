@@ -28,6 +28,41 @@ class Settings(BaseSettings):
     admin_session_ttl_minutes: int = 480  # ASALA_ADMIN_SESSION_TTL_MINUTES
     admin_max_login_failures: int = 5  # ASALA_ADMIN_MAX_LOGIN_FAILURES
     admin_lockout_minutes: int = 15  # ASALA_ADMIN_LOCKOUT_MINUTES
+    # The server-side pepper that is mixed into the hash of a client address
+    # before it is written to the tracking_failures table. It is what stops a
+    # database dump from being brute-forced back into customer IP addresses:
+    # a bare SHA-256 of an IPv4 address is fast to compute and the IPv4 space
+    # is small.
+    #
+    # It lives ONLY in the environment (the Render secret, and the local
+    # gitignored backend/.env). It is never stored in the database, never
+    # committed, and never written to a log line or an error message.
+    #
+    # The tracking endpoint refuses to answer when it is missing, rather than
+    # falling back to an unpeppered hash. See docs/M8_TRACKING_RATE_LIMIT_MIGRATION.md.
+    tracking_pepper: SecretStr | None = None  # ASALA_TRACKING_PEPPER
+    # The pepper that was in use before the last rotation. During the overlap
+    # the counts are read under BOTH peppers, so no counter is reset.
+    tracking_pepper_previous: SecretStr | None = None  # ASALA_TRACKING_PEPPER_PREVIOUS
+    # The keyed HMAC secret for the order-number hash. A plain SHA-256 of an
+    # order number is trivially reversible: the order numbers are small
+    # sequential numbers, so a table dump can be brute-forced back into every
+    # order the customer ever looked up. A keyed HMAC cannot be, because the
+    # key never leaves the server.
+    #
+    # It lives ONLY in the environment and is NEVER stored in the database.
+    tracking_hmac_secret: SecretStr | None = None  # ASALA_TRACKING_HMAC_SECRET
+    # The secret that was in use before the last rotation. During the overlap
+    # the counters are read under BOTH secrets, so no counter is reset.
+    tracking_hmac_secret_previous: SecretStr | None = None  # ASALA_TRACKING_HMAC_SECRET_PREVIOUS
+    # How long a failed tracking attempt is kept before it is deleted, in
+    # hours. It may never be shorter than the 15-minute rate-limit window,
+    # because a row deleted early is a row the counters can no longer see.
+    # The cleanup itself lives in app/tracking_retention.py.
+    tracking_retention_hours: int = 24  # ASALA_TRACKING_RETENTION_HOURS
+    # The public tracking endpoint is DISABLED until the owner turns it on.
+    # It stays off while the cleanup is not yet running in production.
+    tracking_enabled: bool = False  # ASALA_TRACKING_ENABLED
     # The ONLY database the owner-only admin commands may write to (scratch or local).
     admin_bootstrap_database_url: SecretStr | None = None  # ASALA_ADMIN_BOOTSTRAP_DATABASE_URL
     admin_bootstrap_allowed_database: str = ""  # ASALA_ADMIN_BOOTSTRAP_ALLOWED_DATABASE (comma separated names)

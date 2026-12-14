@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 from app.admin import rbac, staff_service
 from app.admin.permissions import (
     GRANTABLE_PERMISSION_CODES,
-    M6_PERMISSION_CODES,
+    GRANTABLE_STAFF_PERMISSION_CODES,
     PERMISSION_CODES,
     RESERVED_FUTURE_PERMISSION_CODES,
 )
@@ -127,7 +127,7 @@ def test_creating_a_staff_member_with_a_reserved_code_is_refused(db):
             actor_staff_id=owner.id,
             email="new@example.com",
             full_name="New",
-            permissions=["orders.view"],
+            permissions=["shipments.manage"],
         )
     assert caught.value.code == "reserved_permission_forbidden"
     assert caught.value.status_code == 403
@@ -164,7 +164,7 @@ def test_the_owner_is_refused_when_it_tries_to_grant_a_reserved_code(db):
 
     with pytest.raises(AdminError) as caught:
         staff_service.set_permissions(
-            db, actor_staff_id=owner.id, staff_id=staff.id, permissions=["payments.verify"]
+            db, actor_staff_id=owner.id, staff_id=staff.id, permissions=["shipments.manage"]
         )
     assert caught.value.code == "reserved_permission_forbidden"
     assert _grants(db, staff.id) == set()
@@ -177,7 +177,7 @@ def test_no_row_reaches_staff_permissions_for_a_reserved_code(db):
 
     with pytest.raises(AdminError):
         staff_service.set_permissions(
-            db, actor_staff_id=owner.id, staff_id=staff.id, permissions=["orders.cancel"]
+            db, actor_staff_id=owner.id, staff_id=staff.id, permissions=["shipments.manage"]
         )
     db.flush()
     assert _grants(db, staff.id) == set()
@@ -195,7 +195,7 @@ def test_every_reserved_code_is_refused_by_the_service(db):
 
 
 def test_a_grantable_code_is_still_accepted(db):
-    """The rule holds back six codes and no more."""
+    """The rule holds back one code and no more."""
     owner = _owner(db)
     staff = _staff(db, "regular@example.com")
 
@@ -203,6 +203,53 @@ def test_a_grantable_code_is_still_accepted(db):
         db, actor_staff_id=owner.id, staff_id=staff.id, permissions=["products.view", "media.update"]
     )
     assert _grants(db, staff.id) == {"products.view", "media.update"}
+
+
+def test_the_m8_codes_can_be_granted_and_then_hold_access(db):
+    """The five codes M8 activated are grantable, and a grant really confers access.
+
+    This is the end-to-end proof of the activation: the code is written to
+    `staff_permissions` and `rbac.has_permission` then answers True.
+    """
+    owner = _owner(db)
+    staff = _staff(db, "regular@example.com")
+
+    staff_service.set_permissions(
+        db,
+        actor_staff_id=owner.id,
+        staff_id=staff.id,
+        permissions=["orders.view", "orders.update", "orders.cancel", "payments.view", "payments.verify"],
+    )
+
+    assert _grants(db, staff.id) == {
+        "orders.view",
+        "orders.update",
+        "orders.cancel",
+        "payments.view",
+        "payments.verify",
+    }
+    for code in ("orders.view", "orders.update", "orders.cancel", "payments.view", "payments.verify"):
+        assert rbac.has_permission(db, staff.id, code) is True, code
+
+    # The shipment code was never asked for and is still not there.
+    assert rbac.has_permission(db, staff.id, "shipments.manage") is False
+    assert "shipments.manage" not in rbac.effective_permissions(db, staff.id)
+
+
+def test_a_reserved_code_is_still_refused_when_mixed_with_activated_ones(db):
+    """One reserved code in the set refuses the whole grant, activated codes included."""
+    owner = _owner(db)
+    staff = _staff(db, "regular@example.com")
+
+    with pytest.raises(AdminError) as caught:
+        staff_service.set_permissions(
+            db,
+            actor_staff_id=owner.id,
+            staff_id=staff.id,
+            permissions=["orders.view", "shipments.manage"],
+        )
+    assert caught.value.code == "reserved_permission_forbidden"
+    assert _grants(db, staff.id) == set()
 
 
 # ---- the Owner's own authority is unchanged ----------------------------------------------------
@@ -245,23 +292,23 @@ def test_a_reserved_grant_row_written_by_hand_confers_no_access(db):
     So even a row that got in by another route cannot be used to escalate.
     """
     staff = _staff(db, "regular@example.com")
-    permission = db.scalar(select(Permission).where(Permission.code == "orders.view"))
+    permission = db.scalar(select(Permission).where(Permission.code == "shipments.manage"))
     assert permission is not None
     db.add(StaffPermission(staff_user_id=staff.id, permission_id=permission.id))
     db.flush()
 
     # The row is really there.
-    assert "orders.view" in _grants(db, staff.id)
+    assert "shipments.manage" in _grants(db, staff.id)
     # But it confers nothing.
-    assert rbac.has_permission(db, staff.id, "orders.view") is False
-    assert "orders.view" not in rbac.effective_permissions(db, staff.id)
+    assert rbac.has_permission(db, staff.id, "shipments.manage") is False
+    assert "shipments.manage" not in rbac.effective_permissions(db, staff.id)
 
 
 def test_a_reserved_row_does_not_survive_the_next_grant(db):
     """The next save replaces the set, so a stray reserved row is cleaned up."""
     owner = _owner(db)
     staff = _staff(db, "regular@example.com")
-    permission = db.scalar(select(Permission).where(Permission.code == "orders.view"))
+    permission = db.scalar(select(Permission).where(Permission.code == "shipments.manage"))
     db.add(StaffPermission(staff_user_id=staff.id, permission_id=permission.id))
     db.flush()
 
@@ -322,7 +369,7 @@ def test_the_api_refuses_a_reserved_code_for_a_signed_in_owner(db):
             json={
                 "email": "reserved@example.com",
                 "fullName": "Reserved",
-                "permissions": ["orders.view"],
+                "permissions": ["shipments.manage"],
             },
             headers=headers,
         )
@@ -332,7 +379,7 @@ def test_the_api_refuses_a_reserved_code_for_a_signed_in_owner(db):
         regular = _staff(db, "regular@example.com")
         replaced = client.put(
             f"/api/admin/staff/{regular.id}/permissions",
-            json={"permissions": ["products.view", "payments.verify"]},
+            json={"permissions": ["products.view", "shipments.manage"]},
             headers=headers,
         )
         assert replaced.status_code == 403, replaced.text
@@ -404,9 +451,9 @@ def test_the_catalogue_endpoint_marks_the_reserved_codes(db):
             if item["code"] not in RESERVED_FUTURE_PERMISSION_CODES:
                 assert item["reserved"] is False, item
 
-        # The codes the picker offers are the M6 ones: no owner-only code and
+        # The codes the picker offers are the staff ones: no owner-only code and
         # no reserved code is marked as offerable.
         offerable = {item["code"] for item in permissions if not item["ownerOnly"] and not item["reserved"]}
-        assert offerable == M6_PERMISSION_CODES
+        assert offerable == GRANTABLE_STAFF_PERMISSION_CODES
     finally:
         app.dependency_overrides.clear()

@@ -31,7 +31,7 @@ import pytest
 from app.admin import rbac, staff_service
 from app.admin.permissions import (
     GRANTABLE_PERMISSION_CODES,
-    M6_PERMISSION_CODES,
+    GRANTABLE_STAFF_PERMISSION_CODES,
     OWNER_ONLY_PERMISSION_CODES,
     PERMISSION_CODES,
     RESERVED_FUTURE_PERMISSION_CODES,
@@ -46,28 +46,30 @@ from app.errors import AdminError
 
 
 def test_the_catalogue_is_still_closed_at_twenty_four():
-    """The reserved codes stay in the catalogue. They are held back, not removed."""
+    """The reserved codes stay in the catalogue. They are held back, not removed.
+
+    M8 activated the five order and payment codes. It added no code, so the
+    catalogue is still the same 24 codes it has always been.
+    """
     assert len(PERMISSION_CODES) == 24
 
 
-def test_the_six_reserved_codes_are_the_ones_for_a_later_milestone():
-    assert RESERVED_FUTURE_PERMISSION_CODES == frozenset(
-        {
-            "orders.view",
-            "orders.update",
-            "orders.cancel",
-            "shipments.manage",
-            "payments.view",
-            "payments.verify",
-        }
-    )
-    assert len(RESERVED_FUTURE_PERMISSION_CODES) == 6
+def test_the_m8_codes_are_now_grantable():
+    """The five order and payment codes are grantable since M8."""
+    for code in ("orders.view", "orders.update", "orders.cancel", "payments.view", "payments.verify"):
+        assert code in GRANTABLE_PERMISSION_CODES, code
+        assert is_reserved(code) is False, code
 
 
-def test_the_eighteen_grantable_codes_are_unchanged():
-    """The grantable set is exactly what it was before the reserved codes were held back."""
-    assert GRANTABLE_PERMISSION_CODES == M6_PERMISSION_CODES | OWNER_ONLY_PERMISSION_CODES
-    assert len(GRANTABLE_PERMISSION_CODES) == 18
+def test_the_shipments_code_is_the_one_still_reserved():
+    """Shipment management is not part of M8, so its code is still held back."""
+    assert RESERVED_FUTURE_PERMISSION_CODES == frozenset({"shipments.manage"})
+    assert len(RESERVED_FUTURE_PERMISSION_CODES) == 1
+
+
+def test_the_grantable_codes_are_the_staff_set_plus_the_owner_only_ones():
+    assert GRANTABLE_PERMISSION_CODES == GRANTABLE_STAFF_PERMISSION_CODES | OWNER_ONLY_PERMISSION_CODES
+    assert len(GRANTABLE_PERMISSION_CODES) == 23
 
 
 def test_the_catalogue_partitions_into_grantable_and_reserved():
@@ -75,21 +77,21 @@ def test_the_catalogue_partitions_into_grantable_and_reserved():
     assert not (GRANTABLE_PERMISSION_CODES & RESERVED_FUTURE_PERMISSION_CODES)
 
 
-def test_no_reserved_code_is_in_the_m6_set():
-    assert not (RESERVED_FUTURE_PERMISSION_CODES & M6_PERMISSION_CODES)
+def test_no_reserved_code_is_in_the_staff_set():
+    assert not (RESERVED_FUTURE_PERMISSION_CODES & GRANTABLE_STAFF_PERMISSION_CODES)
 
 
 def test_a_reserved_code_is_a_known_code():
     """It is in the catalogue, so it is not an unknown code: it is refused for a different reason."""
-    assert "orders.view" in PERMISSION_CODES
-    assert is_reserved("orders.view")
-    assert unknown_permissions(["orders.view"]) == []
-    assert reserved_permissions(["orders.view"]) == ["orders.view"]
+    assert "shipments.manage" in PERMISSION_CODES
+    assert is_reserved("shipments.manage")
+    assert unknown_permissions(["shipments.manage"]) == []
+    assert reserved_permissions(["shipments.manage"]) == ["shipments.manage"]
 
 
 def test_reserved_permissions_ignores_anything_that_is_not_a_list():
     assert reserved_permissions(None) == []
-    assert reserved_permissions("orders.view") == []
+    assert reserved_permissions("shipments.manage") == []
 
 
 # ---- the service refuses them ------------------------------------------------------------------
@@ -101,10 +103,10 @@ def _validate(codes, *, for_owner=False):
 
 def test_a_reserved_code_is_refused_for_a_regular_account():
     with pytest.raises(AdminError) as caught:
-        _validate(["orders.view"], for_owner=False)
+        _validate(["shipments.manage"], for_owner=False)
     assert caught.value.status_code == 403
     assert caught.value.code == "reserved_permission_forbidden"
-    assert caught.value.extra.get("permissions") == ["orders.view"]
+    assert caught.value.extra.get("permissions") == ["shipments.manage"]
 
 
 def test_a_reserved_code_is_refused_for_the_owner_too():
@@ -114,7 +116,7 @@ def test_a_reserved_code_is_refused_for_the_owner_too():
     yet, so it is refused for everybody.
     """
     with pytest.raises(AdminError) as caught:
-        _validate(["orders.view"], for_owner=True)
+        _validate(["shipments.manage"], for_owner=True)
     assert caught.value.status_code == 403
     assert caught.value.code == "reserved_permission_forbidden"
 
@@ -129,9 +131,16 @@ def test_every_reserved_code_is_refused():
 def test_a_mixed_set_is_refused_and_names_the_reserved_code():
     """A grant that mixes good and reserved codes is refused whole, and the answer names the reserved ones."""
     with pytest.raises(AdminError) as caught:
-        _validate(["products.view", "orders.view", "payments.verify"], for_owner=True)
+        _validate(["products.view", "shipments.manage", "orders.view"], for_owner=True)
     assert caught.value.code == "reserved_permission_forbidden"
-    assert caught.value.extra.get("permissions") == ["orders.view", "payments.verify"]
+    assert caught.value.extra.get("permissions") == ["shipments.manage"]
+
+
+def test_the_activated_order_and_payment_codes_are_accepted():
+    """The five codes M8 activated are grantable like any other staff code."""
+    for code in ("orders.view", "orders.update", "orders.cancel", "payments.view", "payments.verify"):
+        assert _validate([code], for_owner=False) == [code], code
+        assert _validate([code], for_owner=True) == [code], code
 
 
 def test_a_grantable_code_is_still_accepted():
@@ -199,23 +208,36 @@ def test_a_reserved_grant_row_confers_no_access(monkeypatch):
     """
     owner_id = uuid.uuid4()
     staff_id = uuid.uuid4()
-    session = FakeSession(granted={"orders.view", "products.view"}, owner_ids={owner_id})
+    session = FakeSession(granted={"shipments.manage", "products.view"}, owner_ids={owner_id})
     monkeypatch.setattr(rbac, "granted_permission_codes", lambda s, sid: set(s.granted))
     monkeypatch.setattr(rbac, "is_owner", lambda s, sid: sid in s.owner_ids)
 
-    assert rbac.has_permission(session, staff_id, "orders.view") is False
+    assert rbac.has_permission(session, staff_id, "shipments.manage") is False
     assert rbac.has_permission(session, staff_id, "products.view") is True
 
 
 def test_a_reserved_code_is_not_in_the_effective_set(monkeypatch):
     staff_id = uuid.uuid4()
-    session = FakeSession(granted={"orders.view", "products.view"})
+    session = FakeSession(granted={"shipments.manage", "products.view"})
     monkeypatch.setattr(rbac, "granted_permission_codes", lambda s, sid: set(s.granted))
     monkeypatch.setattr(rbac, "is_owner", lambda s, sid: False)
 
     effective = rbac.effective_permissions(session, staff_id)
-    assert "orders.view" not in effective
+    assert "shipments.manage" not in effective
     assert "products.view" in effective
+
+
+def test_an_activated_code_is_in_the_effective_set(monkeypatch):
+    """Since M8 an ordinary account that was granted `orders.view` really holds it."""
+    staff_id = uuid.uuid4()
+    session = FakeSession(granted={"orders.view", "products.view"})
+    monkeypatch.setattr(rbac, "granted_permission_codes", lambda s, sid: set(s.granted))
+    monkeypatch.setattr(rbac, "is_owner", lambda s, sid: False)
+
+    assert rbac.has_permission(session, staff_id, "orders.view") is True
+    effective = rbac.effective_permissions(session, staff_id)
+    assert "orders.view" in effective
+    assert "payments.verify" not in effective
 
 
 def test_the_owner_still_holds_every_catalogue_permission(monkeypatch):
@@ -264,5 +286,5 @@ def test_the_catalogue_still_marks_the_owner_only_codes():
     entries = {entry["code"]: entry for entry in staff_service.permission_catalogue()}
     for code in OWNER_ONLY_PERMISSION_CODES:
         assert entries[code]["owner_only"] is True, code
-    for code in M6_PERMISSION_CODES:
+    for code in GRANTABLE_STAFF_PERMISSION_CODES:
         assert entries[code]["owner_only"] is False, code

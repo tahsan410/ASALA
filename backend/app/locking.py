@@ -312,3 +312,50 @@ def run_locked_operation(
             raise
         finally:
             session.close()
+
+
+def run_locked_operation_in_session(
+    session: Session,
+    operation: Callable[[LockScope], T],
+    initial_class: OperationClass,
+    *,
+    max_attempts: int = 3,
+    lock_timeout: str = "5s",
+) -> T:
+    """Run one transaction on the caller's OWN session, and leave the session open.
+
+    This is the variant a request handler uses. `run_locked_operation` opens
+    and closes its own session, which is right for a background job but wrong
+    for a request: the request's session owns the transaction, so the change
+    and the audit row commit together with everything else the request did.
+
+    The differences from `run_locked_operation`:
+
+    * the caller's session is used and is **not** closed afterwards;
+    * the transaction is committed here, so the caller must not commit again.
+    """
+    if not LOCK_TIMEOUT_PATTERN.match(lock_timeout):
+        raise ValueError("lock_timeout must look like 500ms, 5s or 1min")
+    operation_class = initial_class
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            session.execute(
+                text("SELECT set_config('lock_timeout', :value, true)"), {"value": lock_timeout}
+            )
+            result = operation(LockScope(session, operation_class))
+            session.commit()
+            return result
+        except RestartRequired as restart:
+            session.rollback()
+            if attempt >= max_attempts:
+                raise
+            operation_class = restart.next_class
+        except DBAPIError as exc:
+            session.rollback()
+            if attempt >= max_attempts or not is_retryable(exc):
+                raise
+        except BaseException:
+            session.rollback()
+            raise
