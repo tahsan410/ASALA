@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.admin.images_router import router as admin_images_router
 from app.admin.limits import AdminBodySizeLimitMiddleware
+from app.admin.orders_router import router as admin_orders_router
 from app.admin.products_router import router as admin_products_router
 from app.admin.router import router as admin_auth_router
 from app.admin.staff_router import router as admin_staff_router
@@ -11,6 +12,7 @@ from app.checkout.limits import BodySizeLimitMiddleware
 from app.checkout.router import router as checkout_router
 from app.config import get_settings
 from app.errors import register_error_handlers
+from app.tracking.router import router as tracking_router
 
 settings = get_settings()
 is_production = settings.app_env == "production"
@@ -37,6 +39,7 @@ app.add_middleware(
 
 app.include_router(catalog_router)
 app.include_router(checkout_router)
+app.include_router(tracking_router)
 app.include_router(admin_auth_router)
 # The picture routes are registered first: they answer
 # `/api/admin/products/{product_id}/images`, and the product router owns the
@@ -45,6 +48,7 @@ app.include_router(admin_auth_router)
 app.include_router(admin_images_router)
 app.include_router(admin_products_router)
 app.include_router(admin_staff_router)
+app.include_router(admin_orders_router)
 register_error_handlers(app)
 
 

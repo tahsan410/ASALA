@@ -28,6 +28,19 @@ import {
   type AdminVariantCreateInput,
   type AdminVariantUpdateInput,
 } from './adminProductTypes.ts';
+import {
+  parseAdminOrder,
+  parseAdminOrderList,
+  type AdminOrder,
+  type AdminOrderFilters,
+  type AdminOrderList,
+  type AdminOrderStatus,
+} from './adminOrderTypes.ts';
+import {
+  parseOrderActionResult,
+  type AdminCancelReason,
+  type OrderActionResult,
+} from './adminOrderActionTypes.ts';
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -94,6 +107,18 @@ export function createAdminApi(options: { baseUrl: string; fetchImpl?: FetchLike
       throw new ApiError('http', `The server answered ${response.status}`, response.status, code, body);
     }
     return data;
+  }
+
+  /**
+   * The answer to an order write.
+   *
+   * The server answers with the order's id, its number and its new state. A
+   * broken answer is refused, so the screen never shows a half-read state.
+   */
+  function orderAction(data: unknown): OrderActionResult {
+    const result = parseOrderActionResult(data);
+    if (!result) throw new ApiError('parse', 'The server did not send a valid order');
+    return result;
   }
 
   /**
@@ -228,6 +253,120 @@ export function createAdminApi(options: { baseUrl: string; fetchImpl?: FetchLike
       return parseAdminCategoryList(await exchange('GET', '/api/admin/products/categories'));
     },
 
+    // ---- the order manager -------------------------------------------------------------------
+
+    /**
+     * Every order, newest first, with the search and the filters.
+     *
+     * This is the admin list: it shows every state, because a cancelled order
+     * and a delivered order are as interesting as a pending one.
+     */
+    async adminOrders(params: AdminOrderFilters = {}): Promise<AdminOrderList> {
+      const query = new URLSearchParams();
+      if (params.search) query.set('search', params.search);
+      if (params.status) query.set('status', params.status);
+      if (params.zoneId) query.set('zone_id', params.zoneId);
+      if (params.paymentMethod) query.set('payment_method', params.paymentMethod);
+      if (params.placedFrom) query.set('placed_from', params.placedFrom);
+      if (params.placedTo) query.set('placed_to', params.placedTo);
+      if (params.attentionOnly !== undefined) query.set('attention_only', String(params.attentionOnly));
+      if (params.limit !== undefined) query.set('limit', String(params.limit));
+      if (params.offset !== undefined) query.set('offset', String(params.offset));
+      const suffix = query.toString();
+      return parseAdminOrderList(await exchange('GET', `/api/admin/orders${suffix ? `?${suffix}` : ''}`));
+    },
+
+    /** One order in full: the customer, the items, the payments and the events. */
+    async adminOrder(orderId: string): Promise<AdminOrder> {
+      const order = parseAdminOrder(await exchange('GET', `/api/admin/orders/${encodeURIComponent(orderId)}`));
+      if (!order) throw new ApiError('parse', 'The server did not send a valid order');
+      return order;
+    },
+
+    // ---- the order writes ---------------------------------------------------
+
+    /**
+     * Confirms one order.
+     *
+     * The confirmation is its own action: it needs the advance to be covered
+     * by a verified payment, and it takes the stock locks. It is **not** the
+     * same as verifying a payment.
+     */
+    async confirmOrder(orderId: string, note?: string): Promise<OrderActionResult> {
+      return orderAction(
+        await exchange('POST', `/api/admin/orders/${encodeURIComponent(orderId)}/confirm`, {
+          body: note ? { note } : {},
+        }),
+      );
+    },
+
+    /** Moves one order one step along the fulfilment chain. */
+    async changeOrderStatus(
+      orderId: string,
+      status: AdminOrderStatus,
+      note?: string,
+    ): Promise<OrderActionResult> {
+      return orderAction(
+        await exchange('POST', `/api/admin/orders/${encodeURIComponent(orderId)}/status`, {
+          body: note ? { status, note } : { status },
+        }),
+      );
+    },
+
+    /** Cancels one order. The reason is one of the codes the server accepts. */
+    async cancelOrder(
+      orderId: string,
+      reasonCode: AdminCancelReason,
+      note?: string,
+    ): Promise<OrderActionResult> {
+      return orderAction(
+        await exchange('POST', `/api/admin/orders/${encodeURIComponent(orderId)}/cancel`, {
+          body: note ? { reasonCode, note } : { reasonCode },
+        }),
+      );
+    },
+
+    /** Writes an internal note. Only the staff can read it. */
+    async addOrderNote(orderId: string, note: string): Promise<OrderActionResult> {
+      return orderAction(
+        await exchange('POST', `/api/admin/orders/${encodeURIComponent(orderId)}/notes`, {
+          body: { note },
+        }),
+      );
+    },
+
+    /**
+     * Delivers one order.
+     *
+     * This is what moves the stock out of the shop: the reservations are
+     * consumed and the lots are taken in FIFO order. A second delivery is
+     * refused by the server with `stock_already_consumed`.
+     */
+    async deliverOrder(orderId: string, note?: string): Promise<OrderActionResult> {
+      return orderAction(
+        await exchange('POST', `/api/admin/orders/${encodeURIComponent(orderId)}/deliver`, {
+          body: note ? { note } : {},
+        }),
+      );
+    },
+
+    /** Verifies one payment. This never changes the order status by itself. */
+    async verifyPayment(paymentId: string, note?: string): Promise<OrderActionResult> {
+      return orderAction(
+        await exchange('POST', `/api/admin/orders/payments/${encodeURIComponent(paymentId)}/verify`, {
+          body: note ? { note } : {},
+        }),
+      );
+    },
+
+    /** Rejects one payment. The reason is what the customer is told. */
+    async rejectPayment(paymentId: string, reason: string): Promise<OrderActionResult> {
+      return orderAction(
+        await exchange('POST', `/api/admin/orders/payments/${encodeURIComponent(paymentId)}/reject`, {
+          body: { reason },
+        }),
+      );
+    },
     /** One product, with its variants and its pictures. */
     async product(productId: string): Promise<AdminProduct> {
       const product = parseAdminProduct(await exchange('GET', `/api/admin/products/${encodeURIComponent(productId)}`));

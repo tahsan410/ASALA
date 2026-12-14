@@ -20,6 +20,17 @@ class ServiceUnavailable(Exception):
     """The database is not configured or cannot be reached."""
 
 
+class TrackingUnavailable(Exception):
+    """The public tracking cannot serve right now.
+
+    Raised when the tracking secret configuration is missing or the rotation
+    is unsafe. The endpoint **fails closed** in that case: it refuses to
+    answer rather than falling back to an unkeyed hash.
+
+    The message names the configuration problem and never a secret value.
+    """
+
+
 class CheckoutError(Exception):
     """A checkout request that cannot be accepted. `code` is stable (the website maps it to a Bangla message);
     `message` is a short English text without personal data. `extra` is added to the JSON answer."""
@@ -90,6 +101,20 @@ def register_error_handlers(app: FastAPI) -> None:
     async def unavailable(request: Request, exc: ServiceUnavailable) -> JSONResponse:
         logger.error("Service unavailable: %s", _safe_first_line(exc))
         return _unavailable()
+
+    @app.exception_handler(TrackingUnavailable)
+    async def tracking_unavailable(request: Request, exc: TrackingUnavailable) -> JSONResponse:
+        # The tracking fails closed. The reason names the configuration
+        # problem and never a secret value; it is logged, not returned.
+        logger.error("Public tracking unavailable: %s", _safe_first_line(exc))
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": "Order tracking is temporarily unavailable. Please try again in a moment.",
+                "code": "tracking_unavailable",
+            },
+            headers={**NO_STORE, "Retry-After": "30"},
+        )
 
     @app.exception_handler(AdminError)
     async def admin_error(request: Request, exc: AdminError) -> JSONResponse:

@@ -11,6 +11,7 @@ import { Hero, Intro } from './components/Hero';
 import { NotFound } from './components/NotFound';
 import { OrderConfirmationPage } from './components/OrderConfirmationPage';
 import { ProductPage } from './components/ProductPage';
+import { TrackingPage } from './components/TrackingPage';
 import { RouterProvider, useFilters } from './lib/router';
 import { scrollToId } from './lib/scroll';
 import { CartProvider } from './state/cart';
@@ -69,13 +70,18 @@ function Storefront() {
           <OrderConfirmationPage />
         </main>
       )}
+      {route.name === 'tracking' && (
+        <main id="main-content">
+          <TrackingPage />
+        </main>
+      )}
       {route.name === 'notFound' && (
         <main id="not-found">
           <NotFound />
         </main>
       )}
       <Footer />
-      {route.name !== 'checkout' && route.name !== 'orderConfirmation' && <FloatingCart />}
+      {route.name !== 'checkout' && route.name !== 'orderConfirmation' && route.name !== 'tracking' && <FloatingCart />}
       <CartDrawer />
     </>
   );

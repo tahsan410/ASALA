@@ -233,7 +233,7 @@ def test_a_migration_run_through_the_gate_really_commits_its_ddl(local_url, monk
                 version = connection.execute(
                     text("SELECT version_num FROM alembic_version")
                 ).scalar_one()
-                assert version == "0004_rbac"
+                assert version == "0005_tracking_rate_limit"
         finally:
             engine.dispose()
     finally:

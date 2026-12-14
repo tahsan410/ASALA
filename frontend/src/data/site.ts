@@ -17,5 +17,6 @@ export const navLinks = [
   { href: '#story', label: 'আমাদের গল্প' },
   { href: '#products', label: 'সকল পণ্য' },
   { href: '#categories', label: 'আমাদের সংগ্রহ' },
+  { href: '/track-order', label: 'অর্ডার ট্র্যাকিং' },
   { href: '#contact', label: 'যোগাযোগ' },
 ] as const;

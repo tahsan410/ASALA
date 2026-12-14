@@ -18,7 +18,7 @@ import pytest
 from app.admin import rbac
 from app.admin.permissions import (
     ALL_PERMISSIONS,
-    M6_PERMISSION_CODES,
+    GRANTABLE_STAFF_PERMISSION_CODES,
     OWNER_ONLY_PERMISSION_CODES,
     PERMISSION_CODES,
     RESERVED_PERMISSION_CODES,
@@ -55,9 +55,9 @@ def test_media_update_is_in_the_catalogue():
     assert is_known_permission("media.update")
 
 
-def test_the_m6_and_reserved_sets_partition_the_catalogue():
-    assert M6_PERMISSION_CODES | RESERVED_PERMISSION_CODES == PERMISSION_CODES
-    assert not (M6_PERMISSION_CODES & RESERVED_PERMISSION_CODES)
+def test_the_staff_and_reserved_sets_partition_the_catalogue():
+    assert GRANTABLE_STAFF_PERMISSION_CODES | RESERVED_PERMISSION_CODES == PERMISSION_CODES
+    assert not (GRANTABLE_STAFF_PERMISSION_CODES & RESERVED_PERMISSION_CODES)
 
 
 def test_the_staff_permissions_are_owner_only():
@@ -74,9 +74,9 @@ def test_the_settings_and_audit_permissions_are_owner_only():
     assert "audit.view" in OWNER_ONLY_PERMISSION_CODES
 
 
-def test_the_owner_only_codes_are_never_in_the_m6_set():
+def test_the_owner_only_codes_are_never_in_the_staff_set():
     """A regular Admin never holds a staff-management permission."""
-    assert not (M6_PERMISSION_CODES & OWNER_ONLY_PERMISSION_CODES)
+    assert not (GRANTABLE_STAFF_PERMISSION_CODES & OWNER_ONLY_PERMISSION_CODES)
 
 
 def test_an_unknown_code_is_never_known():

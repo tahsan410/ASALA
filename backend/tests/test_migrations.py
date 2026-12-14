@@ -14,10 +14,10 @@ from sqlalchemy.schema import CreateTable
 
 from app.models import Base, policy
 from migrations.connection import MigrationConfigError, direct_migration_url
-from migrations.snapshots import v0001, v0004
+from migrations.snapshots import v0001, v0004, v0005
 
 BACKEND = Path(__file__).resolve().parents[1]
-HEAD = "0004_rbac"
+HEAD = "0005_tracking_rate_limit"
 PG = postgresql.dialect()
 
 # sha256 of each frozen snapshot file (line endings normalized). Editing a snapshot file must fail this test:
@@ -42,10 +42,21 @@ EXPECTED_SNAPSHOT_HASHES_V0004 = {
     "identity.py": "08cb582b9a2d10e74e3c3017f47178d0ea6033c2cbdcf63ef62be0907ee4a281",
 }
 
+# The v0005 snapshot: the schema after `0005_tracking_rate_limit`. Frozen in
+# the same way.
+EXPECTED_SNAPSHOT_HASHES_V0005 = {
+    "__init__.py": "50940e9a5de373b0d394df6c7ee056d863cbe099f0a7c7e2e6383dc8d7e12289",
+    "base.py": "aa844ddb65897e29ecdcfff030c8c2da10750e273533c59d66be05f57197f770",
+    "tracking.py": "346618bba235b17656d9a7142c73a6e3453a28b92f5e78dda1832cdbaf8033d4",
+}
+
 
 # The tables that the v0004 snapshot declares itself. The rest are copied
 # from v0001 unchanged.
 DECLARED_IN_V0004 = {"staff_users", "staff_permissions", "asala_owner_holder"}
+
+# The table that the v0005 snapshot declares itself.
+DECLARED_IN_V0005 = {"tracking_failures"}
 
 
 def make_config(buffer: io.StringIO | None = None) -> Config:
@@ -91,7 +102,7 @@ def module_of(script: ScriptDirectory, revision: str):
 def test_history_is_one_linear_chain_ending_at_the_expected_head(script):
     assert script.get_heads() == [HEAD]
     chain = [r.revision for r in script.walk_revisions()]
-    assert chain == [HEAD, "0003_reference_data", "0002_db_objects", "0001_initial_schema"]
+    assert chain == [HEAD, "0004_rbac", "0003_reference_data", "0002_db_objects", "0001_initial_schema"]
     assert script.get_revision("0001_initial_schema").down_revision is None
 
 
@@ -105,8 +116,8 @@ def test_every_revision_has_upgrade_and_downgrade(script):
 
 def test_upgrade_creates_every_approved_table_exactly_once(up_sql):
     created = re.findall(r"CREATE TABLE (\w+)", up_sql)
-    expected = set(v0004.metadata.tables) | {"alembic_version"}
-    assert len(v0004.metadata.tables) == 64
+    expected = set(v0005.metadata.tables) | {"alembic_version"}
+    assert len(v0005.metadata.tables) == 65
     assert sorted(created) == sorted(expected)
 
 
@@ -120,17 +131,21 @@ def test_upgrade_creates_the_sequence_before_orders_and_indexes_after_all_tables
     assert first_index > max(positions[t] for t in v0001_tables)
     assert positions["staff_permissions"] > max(positions[t] for t in v0001_tables)
     assert positions["asala_owner_holder"] > max(positions[t] for t in v0001_tables)
+    # The table 0005 adds comes after every 0004 table, because 0005 is a
+    # later revision.
+    v0004_tables = set(v0004.metadata.tables)
+    assert positions["tracking_failures"] > max(positions[t] for t in v0004_tables)
 
 
 def test_upgrade_creates_every_explicit_index(up_sql):
-    expected = {i.name for t in v0004.metadata.tables.values() for i in t.indexes}
+    expected = {i.name for t in v0005.metadata.tables.values() for i in t.indexes}
     created = set(re.findall(r"CREATE (?:UNIQUE )?INDEX (\w+)", up_sql))
     assert created == expected and len(expected) >= 50
 
 
 def test_upgrade_parents_come_before_children(up_sql):
     position = {m.group(1): m.start() for m in re.finditer(r"CREATE TABLE (\w+)", up_sql)}
-    for table in v0004.metadata.tables.values():
+    for table in v0005.metadata.tables.values():
         for foreign_key in table.foreign_keys:
             parent = foreign_key.column.table.name
             if parent != table.name:
@@ -195,8 +210,8 @@ def test_upgrade_is_transactional_per_migration(up_sql):
 
 def test_downgrade_reverses_everything_in_a_safe_order(down_sql):
     position = {m.group(1): m.start() for m in re.finditer(r"DROP TABLE (?:IF EXISTS )?(\w+)", down_sql)}
-    assert set(v0004.metadata.tables) <= set(position)
-    for table in v0004.metadata.tables.values():
+    assert set(v0005.metadata.tables) <= set(position)
+    for table in v0005.metadata.tables.values():
         for foreign_key in table.foreign_keys:
             parent = foreign_key.column.table.name
             if parent != table.name:
@@ -210,12 +225,14 @@ def test_downgrade_reverses_everything_in_a_safe_order(down_sql):
     assert down_sql.rindex("DROP TRIGGER") < down_sql.rindex("DROP FUNCTION")
     assert down_sql.rindex("DROP FUNCTION") < down_sql.index("DROP VIEW")
     # The views are dropped before the v0001 tables they read from. The two
-    # tables 0004 adds are dropped earlier still, by revision 0004 itself.
+    # tables 0004 adds are dropped earlier still, by revision 0004 itself, and
+    # the table 0005 adds before those.
     assert down_sql.rindex("DROP VIEW") < min(position[t] for t in v0001.metadata.tables)
     assert position["staff_permissions"] < down_sql.index("DROP VIEW")
     assert position["asala_owner_holder"] < down_sql.index("DROP VIEW")
+    assert position["tracking_failures"] < position["staff_permissions"]
     sequence = down_sql.index("DROP SEQUENCE order_number_seq")
-    assert all(position[t] < sequence for t in v0004.metadata.tables)
+    assert all(position[t] < sequence for t in v0005.metadata.tables)
 
 
 def test_downgrade_of_0001_refuses_to_drop_a_database_that_holds_data():
@@ -390,16 +407,17 @@ def test_snapshot_does_not_import_the_live_models():
 
 def test_snapshot_ddl_equals_the_reviewed_models():
     """True until a later migration intentionally changes the models; then update or remove this test."""
-    assert set(v0004.metadata.tables) == set(Base.metadata.tables)
+    assert set(v0005.metadata.tables) == set(Base.metadata.tables)
     for name, table in Base.metadata.tables.items():
         live = str(CreateTable(table).compile(dialect=PG))
-        frozen = str(CreateTable(v0004.metadata.tables[name]).compile(dialect=PG))
-        if name in DECLARED_IN_V0004:
-            # The tables 0004 declares itself must render identically.
+        frozen = str(CreateTable(v0005.metadata.tables[name]).compile(dialect=PG))
+        if name in DECLARED_IN_V0005:
+            # The table 0005 declares itself must render identically.
             assert live == frozen, name
         else:
-            # The ones copied from v0001 may order their constraints
-            # differently, so those are compared structurally instead.
+            # The ones copied from v0001 (and the one 0004 declares, which v0005
+            # copies) may order their constraints differently, so those are
+            # compared structurally instead.
             assert _structure(live) == _structure(frozen), name
 
 
@@ -425,3 +443,7 @@ def test_snapshot_files_are_unchanged():
     folder = BACKEND / "migrations" / "snapshots" / "v0004"
     actual = {p.name: digest(p) for p in sorted(folder.glob("*.py"))}
     assert actual == EXPECTED_SNAPSHOT_HASHES_V0004
+
+    folder = BACKEND / "migrations" / "snapshots" / "v0005"
+    actual = {p.name: digest(p) for p in sorted(folder.glob("*.py"))}
+    assert actual == EXPECTED_SNAPSHOT_HASHES_V0005

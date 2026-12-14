@@ -46,3 +46,10 @@ test('matchRoute knows the checkout pages', () => {
   assert.deepEqual(matchRoute('/checkout/extra'), { name: 'notFound' });
   assert.deepEqual(matchRoute('/order-confirmation/ASALA-000123'), { name: 'notFound' }); // an order is never opened by its number
 });
+
+test('matchRoute knows the public tracking page', () => {
+  assert.deepEqual(matchRoute('/track-order'), { name: 'tracking' });
+  assert.deepEqual(matchRoute('/track-order/'), { name: 'tracking' });
+  assert.deepEqual(matchRoute('/track-order/ASALA-000123'), { name: 'notFound' }); // an order is never opened by its number
+  assert.deepEqual(matchRoute('/track-order/extra'), { name: 'notFound' });
+});

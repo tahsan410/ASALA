@@ -78,23 +78,38 @@ OWNER_ONLY_PERMISSION_CODES: frozenset[str] = frozenset(
     permission.code for permission in ALL_PERMISSIONS if permission.owner_only
 )
 
-# The codes M6 needs. These are the ones the Owner may grant to an ordinary
-# staff member; the owner-only codes are never in this set, because a regular
-# Admin can never hold one.
-M6_PERMISSION_CODES: frozenset[str] = frozenset(
+# The codes an ordinary staff member may hold. These are the ones the Owner may
+# grant; the owner-only codes are never in this set, because a regular Admin can
+# never hold one.
+#
+# The name is milestone-neutral on purpose: the set grows as the milestones
+# arrive, so a name like "M6_PERMISSION_CODES" would be a lie after M7 and M8.
+# It was renamed when M8 activated the order and payment codes.
+GRANTABLE_STAFF_PERMISSION_CODES: frozenset[str] = frozenset(
     {
+        # --- products (M6) ---
         "products.view",
         "products.create",
         "products.update",
         "products.archive",
+        # --- categories (M6) ---
         "categories.view",
         "categories.manage",
+        # --- inventory (M6) ---
         "inventory.view",
         "inventory.adjust",
+        # --- media (M6) ---
         "media.view",
         "media.upload",
         "media.update",
         "media.delete",
+        # --- orders (M8) ---
+        "orders.view",
+        "orders.update",
+        "orders.cancel",
+        # --- payments (M8) ---
+        "payments.view",
+        "payments.verify",
     }
 )
 
@@ -109,26 +124,26 @@ M6_PERMISSION_CODES: frozenset[str] = frozenset(
 # refusal the UI would be the only thing standing between the catalogue and a
 # grant, and that is not a boundary: it is a suggestion.
 #
-# When a milestone arrives, the code moves into M6_PERMISSION_CODES and it
-# becomes grantable. Nothing else has to change.
+# When a milestone arrives, the code moves into
+# GRANTABLE_STAFF_PERMISSION_CODES and it becomes grantable. Nothing else has
+# to change: the read path reads the same set, so a code that may not be
+# granted may not be used either.
 RESERVED_FUTURE_PERMISSION_CODES: frozenset[str] = frozenset(
     {
-        "orders.view",
-        "orders.update",
-        "orders.cancel",
+        # --- shipments: not in M8 ---
         "shipments.manage",
-        "payments.view",
-        "payments.verify",
     }
 )
 
 # The codes that are held for a later milestone, plus the owner-only codes.
-RESERVED_PERMISSION_CODES: frozenset[str] = PERMISSION_CODES - M6_PERMISSION_CODES
+RESERVED_PERMISSION_CODES: frozenset[str] = PERMISSION_CODES - GRANTABLE_STAFF_PERMISSION_CODES
 
 # The codes that may be granted to a staff member through the API. This is the
-# M6 set plus the owner-only codes: the Owner holds the owner-only codes
+# staff set plus the owner-only codes: the Owner holds the owner-only codes
 # implicitly, and they are the ones a regular account may never be given.
-GRANTABLE_PERMISSION_CODES: frozenset[str] = M6_PERMISSION_CODES | OWNER_ONLY_PERMISSION_CODES
+GRANTABLE_PERMISSION_CODES: frozenset[str] = (
+    GRANTABLE_STAFF_PERMISSION_CODES | OWNER_ONLY_PERMISSION_CODES
+)
 
 # The codes the catalogue holds that no grant may name yet.
 UNGRANTABLE_PERMISSION_CODES: frozenset[str] = RESERVED_FUTURE_PERMISSION_CODES
@@ -212,12 +227,29 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
     PermissionGroup(
         code="media_manager",
         name="মিডিয়া ম্যানেজার (Media manager)",
-        permissions=("media.view", "media.upload", "media.update"),
+        permissions=("products.view", "media.view", "media.upload", "media.update"),
+    ),
+    PermissionGroup(
+        code="order_manager",
+        name="অর্ডার ম্যানেজার (Order manager)",
+        permissions=("orders.view", "orders.update", "orders.cancel", "payments.view", "payments.verify"),
+    ),
+    PermissionGroup(
+        code="payment_manager",
+        name="পেমেন্ট ম্যানেজার (Payment manager)",
+        permissions=("orders.view", "payments.view", "payments.verify"),
     ),
     PermissionGroup(
         code="read_only",
         name="শুধু দেখা (Read only)",
-        permissions=("products.view", "categories.view", "inventory.view", "media.view"),
+        permissions=(
+            "products.view",
+            "categories.view",
+            "inventory.view",
+            "media.view",
+            "orders.view",
+            "payments.view",
+        ),
     ),
 )
 
@@ -233,12 +265,14 @@ def group_permissions(group_code: str) -> tuple[str, ...]:
 
 __all__ = [
     "ALL_PERMISSIONS",
-    "M6_PERMISSION_CODES",
+    "GRANTABLE_PERMISSION_CODES",
+    "GRANTABLE_STAFF_PERMISSION_CODES",
     "OWNER_ONLY_PERMISSION_CODES",
     "PERMISSION_CODES",
     "PERMISSION_DESCRIPTIONS",
     "PERMISSION_GROUPS",
     "PERMISSION_GROUPS_BY_CODE",
+    "RESERVED_FUTURE_PERMISSION_CODES",
     "RESERVED_PERMISSION_CODES",
     "PermissionDef",
     "PermissionGroup",
