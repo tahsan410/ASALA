@@ -380,6 +380,29 @@ The mode is now asserted against the value observed at creation time, which is t
 
 **After these fixes** the full backend suite passes on the local Windows machine at `1090 passed, 406 skipped` — the previous baseline of `1087` plus the three new regression tests — and the backup suite at `324 passed, 40 skipped`, unchanged.
 
+### The third CI run: a PowerShell glob that never expanded
+
+With the two product defects fixed, the **Linux `backend` job went fully green** — the whole suite, the backup suite, and the pass-count floor. The remaining failure was in the Windows job, and it was in the *count check* rather than in the tests themselves:
+
+```
+ERROR: file or directory not found: tests/test_backup_*.py
+The backup suites FAILED (pytest exit 4).
+```
+
+pytest exit code 4 is a **usage error**, not a test failure: the Windows step handed pytest the literal pattern `tests/test_backup_*.py`. The reason is that **PowerShell does not expand a wildcard for a native command** — the bash job on the same line pattern expands the glob itself, which is why only the Windows job failed.
+
+**The fix** builds the file list in the shell and passes it to pytest as an explicit list. The paths keep their `tests/` prefix, because a bare file name is not something pytest can resolve — that was confirmed locally, where the first attempt with bare names failed with `file or directory not found: test_backup_artifact_integrity.py`.
+
+The corrected step was then run locally, exactly as the CI job runs it:
+
+```
+suites: 11
+327 passed, 40 skipped
+passed=327 skipped=40 floor_ok=True
+```
+
+The eleven suite files are enumerated, every one of them is collected, and the pass-count floor of 250 is satisfied with room to spare.
+
 ---
 
 ## Preserved work

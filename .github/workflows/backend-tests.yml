@@ -495,7 +495,19 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          python -m pytest tests/test_backup_*.py -q | Tee-Object -FilePath backup-summary.txt
+          # The file list is built in the shell rather than handed to pytest
+          # as a glob: PowerShell does not expand a wildcard for a native
+          # command, so `pytest tests/test_backup_*.py` would reach pytest
+          # as a literal pattern and fail with a usage error. The paths
+          # keep their `tests/` prefix, because a bare file name is not
+          # something pytest can resolve.
+          $suites = @(Get-ChildItem -Path tests -Filter 'test_backup_*.py' | ForEach-Object { "tests/$($_.Name)" })
+          if ($suites.Count -eq 0) {
+            Write-Error "No backup test suites were found under tests/."
+            exit 1
+          }
+          Write-Output ("Running {0} backup suites" -f $suites.Count)
+          python -m pytest @suites -q | Tee-Object -FilePath backup-summary.txt
           if ($LASTEXITCODE -ne 0) {
             Write-Error "The backup suites FAILED (pytest exit $LASTEXITCODE)."
             exit $LASTEXITCODE
