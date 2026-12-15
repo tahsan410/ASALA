@@ -94,8 +94,21 @@ jobs:
             "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/${AGE_TARBALL}"
           echo "${AGE_SHA256}  /tmp/${AGE_TARBALL}" | sha256sum --check --strict
           tar -xzf "/tmp/${AGE_TARBALL}" -C /tmp
-          sudo install -m 0755 "/tmp/age/${AGE_TARBALL%.tar.gz}/age" /usr/local/bin/age
-          sudo install -m 0755 "/tmp/age/${AGE_TARBALL%.tar.gz}/age-keygen" /usr/local/bin/age-keygen
+          # The upstream archive extracts to a FLAT `age/` directory. The
+          # directory is NOT named after the archive, so the path is
+          # `/tmp/age/...` and never `/tmp/age/<archive-name>/...`.
+          sudo install -m 0755 "/tmp/age/age" /usr/local/bin/age
+          sudo install -m 0755 "/tmp/age/age-keygen" /usr/local/bin/age-keygen
+          # `age-plugin-pq` ships in the same upstream archive. It is
+          # installed so the toolchain matches the tarball exactly, and so
+          # the post-quantum plugin path is genuinely exercised rather than
+          # skipped for want of the plugin.
+          if [ -f "/tmp/age/age-plugin-pq" ]; then
+            sudo install -m 0755 "/tmp/age/age-plugin-pq" /usr/local/bin/age-plugin-pq
+          else
+            echo "::error::age-plugin-pq is missing from the verified upstream archive."
+            exit 1
+          fi
           rm -rf "/tmp/${AGE_TARBALL}" "/tmp/age"
 
       # A tool that is silently absent is the whole problem this job exists
@@ -106,6 +119,7 @@ jobs:
           age --version
           command -v age
           command -v age-keygen
+          command -v age-plugin-pq
 
       # The PostgreSQL client is pinned to the SAME major version as the
       # `postgres:16` service above, and it is installed explicitly rather
@@ -245,8 +259,21 @@ jobs:
             "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/${AGE_TARBALL}"
           echo "${AGE_SHA256}  /tmp/${AGE_TARBALL}" | sha256sum --check --strict
           tar -xzf "/tmp/${AGE_TARBALL}" -C /tmp
-          sudo install -m 0755 "/tmp/age/${AGE_TARBALL%.tar.gz}/age" /usr/local/bin/age
-          sudo install -m 0755 "/tmp/age/${AGE_TARBALL%.tar.gz}/age-keygen" /usr/local/bin/age-keygen
+          # The upstream archive extracts to a FLAT `age/` directory. The
+          # directory is NOT named after the archive, so the path is
+          # `/tmp/age/...` and never `/tmp/age/<archive-name>/...`.
+          sudo install -m 0755 "/tmp/age/age" /usr/local/bin/age
+          sudo install -m 0755 "/tmp/age/age-keygen" /usr/local/bin/age-keygen
+          # `age-plugin-pq` ships in the same upstream archive. It is
+          # installed so the toolchain matches the tarball exactly, and so
+          # the post-quantum plugin path is genuinely exercised rather than
+          # skipped for want of the plugin.
+          if [ -f "/tmp/age/age-plugin-pq" ]; then
+            sudo install -m 0755 "/tmp/age/age-plugin-pq" /usr/local/bin/age-plugin-pq
+          else
+            echo "::error::age-plugin-pq is missing from the verified upstream archive."
+            exit 1
+          fi
           rm -rf "/tmp/${AGE_TARBALL}" "/tmp/age"
 
       - name: Verify age is installed
@@ -255,6 +282,7 @@ jobs:
           age --version
           command -v age
           command -v age-keygen
+          command -v age-plugin-pq
 
       # These are the assertions that are skipped on Windows. They run here,
       # on Linux, and they must actually RUN - a skip in this job is a
@@ -369,9 +397,27 @@ jobs:
           }
           Write-Output "SHA256 verified: $actual"
           Expand-Archive -Path $zip -DestinationPath $env:RUNNER_TEMP -Force
-          $extracted = Join-Path $env:RUNNER_TEMP ($env:AGE_ZIP -replace '\.zip$','')
+          # The upstream archive extracts to a FLAT `age/` directory. The
+          # directory is NOT named after the archive, so the path is
+          # `$env:RUNNER_TEMP\age` and never
+          # `$env:RUNNER_TEMP\age-v1.4.0-windows-amd64`.
+          $extracted = Join-Path $env:RUNNER_TEMP "age"
+          if (-not (Test-Path (Join-Path $extracted "age.exe"))) {
+            Write-Error "age.exe was not found in $extracted - the archive layout is not what this step expects."
+            exit 1
+          }
           Copy-Item (Join-Path $extracted "age.exe") "$env:RUNNER_TEMP\age.exe" -Force
           Copy-Item (Join-Path $extracted "age-keygen.exe") "$env:RUNNER_TEMP\age-keygen.exe" -Force
+          # `age-plugin-pq` ships in the same upstream archive. It is
+          # installed so the toolchain matches the tarball exactly, and so
+          # the post-quantum plugin path is genuinely exercised rather than
+          # skipped for want of the plugin.
+          $plugin = Join-Path $extracted "age-plugin-pq.exe"
+          if (-not (Test-Path $plugin)) {
+            Write-Error "age-plugin-pq.exe was not found in $extracted - the archive layout is not what this step expects."
+            exit 1
+          }
+          Copy-Item $plugin "$env:RUNNER_TEMP\age-plugin-pq.exe" -Force
           Add-Content -Path $env:GITHUB_PATH -Value "$env:RUNNER_TEMP"
           Remove-Item $zip -Force
           Remove-Item $extracted -Recurse -Force
@@ -386,6 +432,7 @@ jobs:
           age-keygen --help 2>&1 | Out-Null
           if (-not (Get-Command age -ErrorAction SilentlyContinue)) { throw "age was not found on PATH" }
           if (-not (Get-Command age-keygen -ErrorAction SilentlyContinue)) { throw "age-keygen was not found on PATH" }
+          if (-not (Get-Command age-plugin-pq -ErrorAction SilentlyContinue)) { throw "age-plugin-pq was not found on PATH" }
 
       # The PostgreSQL CLIENT tools, pinned to the same major version as the
       # Linux job. The `psql16` Chocolatey package installs `pg_dump`,

@@ -234,7 +234,7 @@ All four failed with `AgeError: 'age-plugin-pq' was not found next to the age ex
 
 ### The `age-plugin-pq` question, settled
 
-The CI jobs install `age` and `age-keygen` from the upstream v1.4.0 tarball but **not** `age-plugin-pq`. Because `age-keygen` v1.4.0 generates a **post-quantum** keypair, it was worth checking whether that omission makes required CI tests skip or fail.
+The CI jobs install `age` and `age-keygen` from the upstream v1.4.0 tarball. At the time of this investigation they did **not** install `age-plugin-pq`; that gap has since been closed (see *What the first CI run actually found* below), and the effect of the omission on required tests is recorded here as it was measured. Because `age-keygen` v1.4.0 generates a **post-quantum** keypair, it was worth checking whether that omission makes required CI tests skip or fail.
 
 **The upstream tarball does ship the plugin** — `age-v1.4.0-linux-amd64.tar.gz` contains `age`, `age-inspect`, `age-keygen`, `age-plugin-batchpass`, `age-plugin-pq`, `age-plugin-tag` and `age-plugin-tagpq` — and its SHA-256 matches the CI pin exactly (`63d2f666…867cd`, confirmed by downloading it). The CI install step simply does not copy the plugin.
 
@@ -254,6 +254,45 @@ The CI jobs install `age` and `age-keygen` from the upstream v1.4.0 tarball but 
 **No required CI test skips or fails because of the missing plugin.** The four `test_backup_secure_temp.py` tests are not skipped: they are covered by the `passed >= 250` floor, and the POSIX job's explicit "a skipped assertion proves nothing" check applies to the permission assertions, not to these.
 
 **Recommended follow-up (not required for this commit):** install `age-plugin-pq` in the CI jobs as well, so the install matches the upstream tarball exactly and the plugin path is exercised rather than bypassed. It is a one-line addition to each of the two `age` install steps.
+
+### What the first CI run actually found (and the fix that followed)
+
+The recommendation above was then implemented, and the first GitHub Actions run of the branch exposed a **real defect in the CI install steps themselves** — which the earlier local investigation had not, because the archive had never been extracted on this machine.
+
+All three jobs failed in `Install age (pinned and checksum-verified)`:
+
+```
+/tmp/age-v1.4.0-linux-amd64.tar.gz: OK
+install: cannot stat '/tmp/age/age-v1.4.0-linux-amd64/age': No such file or directory
+```
+
+and on Windows:
+
+```
+Copy-Item: Cannot find path 'D:\a\_temp\age-v1.4.0-windows-amd64\age.exe' because it does not exist.
+```
+
+**The download was never the problem.** The checksum check passed on both platforms (`OK` on Linux, `SHA256 verified: 127128b0…7b45f` on Windows), so the pinned artifact was fetched and verified correctly. The defect was the **path assumption about the archive layout**:
+
+| Archive | Actual layout | Assumed by CI |
+|---|---|---|
+| `age-v1.4.0-linux-amd64.tar.gz` | `age/`, `age/age`, `age/age-keygen`, `age/age-plugin-pq`, … | `age/age-v1.4.0-linux-amd64/age` |
+| `age-v1.4.0-windows-amd64.zip` | `age/`, `age/age.exe`, `age/age-keygen.exe`, `age/age-plugin-pq.exe`, … | `age-v1.4.0-windows-amd64/age.exe` |
+
+Both upstream archives extract to a **flat `age/` directory** that is *not* named after the archive. The Linux step compounded the error by writing `/tmp/age/${AGE_TARBALL%.tar.gz}/age`, which expanded to the doubled prefix `/tmp/age/age-v1.4.0-linux-amd64/age`.
+
+This was confirmed empirically by downloading both archives and listing their contents directly, and the corrected extraction was then re-simulated against those same archives to prove the new paths resolve to real binaries (`age`, `age-keygen`, `age-plugin-pq` on Linux; `age.exe`, `age-keygen.exe`, `age-plugin-pq.exe` on Windows).
+
+**The fix** (`.github/workflows/backend-tests.yml`):
+
+- Linux installs from `/tmp/age/age`, `/tmp/age/age-keygen` and `/tmp/age/age-plugin-pq`.
+- Windows expands to `$env:RUNNER_TEMP\age` and copies `age.exe`, `age-keygen.exe` and `age-plugin-pq.exe` from it.
+- Both platforms now **fail loudly** if `age-plugin-pq` is absent from the verified archive, rather than silently proceeding without it. The plugin is now installed from the same checksum-verified artifact as the other binaries, so the toolchain matches the upstream tarball exactly and the post-quantum plugin path is genuinely exercised.
+- Both `Verify age is installed` steps now assert `age-plugin-pq` is on `PATH`.
+
+With the corrected layout and the plugin present, the toolchain was re-verified end to end on this machine: `age --version` reports `v1.4.0`; `age-keygen` generates a **post-quantum** identity and a 1959-character `age1pq1…` recipient; encryption to that recipient exits `0`; decryption with the generated identity exits `0`; and the recovered plaintext matches the original byte for byte.
+
+**Conclusion on the plugin question, now with the fix in place:** the plugin is installed in CI, the toolchain matches the upstream tarball, and no required CI test depends on it being absent. The local Windows shim-path robustness gap described above is a separate, still-open developer-machine issue and is deliberately not addressed by this commit.
 
 ---
 
