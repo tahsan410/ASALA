@@ -13,8 +13,8 @@
 //
 // The journey drives the REAL backend and the REAL local PostgreSQL database.
 // The accounts come from the environment (OWNER_EMAIL, OWNER_PASSWORD,
-// OWNER_SECRET, STAFF_EMAIL, STAFF_PASSWORD, STAFF_SECRET) or from the file
-// named by JOURNEY_ENV. Nothing here touches production.
+// OWNER_TOTP_SECRET, STAFF_EMAIL, STAFF_PASSWORD, STAFF_TOTP_SECRET) or from
+// the file named by JOURNEY_ENV. Nothing here touches production.
 //
 // What it checks:
 // * the pictures of a product are shown inside the product editor;
@@ -49,10 +49,10 @@ const ENV_FILE = process.env.JOURNEY_ENV ?? join('..', 'backend', '_journey_env.
 const ENV_KEYS = [
   'OWNER_EMAIL',
   'OWNER_PASSWORD',
-  'OWNER_SECRET',
+  'OWNER_TOTP_SECRET',
   'STAFF_EMAIL',
   'STAFF_PASSWORD',
-  'STAFF_SECRET',
+  'STAFF_TOTP_SECRET',
   'VIEWER_EMAIL',
   'VIEWER_PASSWORD',
   'VIEWER_SECRET',
@@ -235,7 +235,7 @@ const stamp = Date.now();
 const productName = `Image Journey ${stamp}`;
 
 const page = await newPage();
-await signIn(page, env.OWNER_EMAIL, env.OWNER_PASSWORD, env.OWNER_SECRET);
+await signIn(page, env.OWNER_EMAIL, env.OWNER_PASSWORD, env.OWNER_TOTP_SECRET);
 await page.waitForSelector('.admin-app', { timeout: 20000 });
 ok('the Owner signs in', true);
 

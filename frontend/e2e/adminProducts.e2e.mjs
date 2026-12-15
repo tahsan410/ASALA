@@ -12,8 +12,8 @@
 //
 // The journey drives the REAL backend and the REAL local PostgreSQL database.
 // The accounts come from the environment (OWNER_EMAIL, OWNER_PASSWORD,
-// OWNER_SECRET, STAFF_EMAIL, STAFF_PASSWORD, STAFF_SECRET) or from the file
-// named by JOURNEY_ENV. Nothing here touches production.
+// OWNER_TOTP_SECRET, STAFF_EMAIL, STAFF_PASSWORD, STAFF_TOTP_SECRET) or from
+// the file named by JOURNEY_ENV. Nothing here touches production.
 //
 // What it checks:
 // * the product manager opens and shows the products in every state;
@@ -35,10 +35,10 @@ const ENV_FILE = process.env.JOURNEY_ENV ?? join('..', 'backend', '_journey_env.
 const ENV_KEYS = [
   'OWNER_EMAIL',
   'OWNER_PASSWORD',
-  'OWNER_SECRET',
+  'OWNER_TOTP_SECRET',
   'STAFF_EMAIL',
   'STAFF_PASSWORD',
-  'STAFF_SECRET',
+  'STAFF_TOTP_SECRET',
 ];
 
 function readEnvFile(path) {
@@ -150,7 +150,7 @@ const productNameEn = `Journey Product ${stamp}`;
 // ---- the journey ---------------------------------------------------------------------------
 
 const page = await newPage();
-await signIn(page, env.OWNER_EMAIL, env.OWNER_PASSWORD, env.OWNER_SECRET);
+await signIn(page, env.OWNER_EMAIL, env.OWNER_PASSWORD, env.OWNER_TOTP_SECRET);
 await page.waitForSelector('.admin-app', { timeout: 20000 });
 ok('the Owner signs in', true);
 
@@ -258,7 +258,7 @@ await shot(page, 'admin-product-archived');
 
 // 12. A staff member without the product permissions does not see the tab.
 const staffPage = await newPage();
-await signIn(staffPage, env.STAFF_EMAIL, env.STAFF_PASSWORD, env.STAFF_SECRET);
+await signIn(staffPage, env.STAFF_EMAIL, env.STAFF_PASSWORD, env.STAFF_TOTP_SECRET);
 await staffPage.waitForSelector('.admin-app', { timeout: 20000 });
 const staffManageTab = staffPage.locator('.admin-tab', { hasText: 'পণ্য ব্যবস্থাপনা' });
 ok('a staff member with the product permissions sees the tab', (await staffManageTab.count()) === 1);
