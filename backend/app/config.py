@@ -81,6 +81,47 @@ class Settings(BaseSettings):
     # the branch happens to be called.
     migration_production_host: str = ""  # ASALA_MIGRATION_PRODUCTION_HOST
 
+    # The LOCAL-ONLY backup tooling (Phase 1). See docs/BACKUP_OPERATIONS.md
+    # and app/backup/guard.py.
+    #
+    # The backup URL has its OWN variable and is NEVER taken from
+    # ASALA_DATABASE_URL: the application URL is exactly the one that points
+    # at production, so an implicit fallback would be the whole accident this
+    # gate exists to prevent.
+    backup_database_url: SecretStr | None = None  # ASALA_BACKUP_DATABASE_URL
+    # The exact database name a backup may read. Comma separated.
+    backup_allowed_database: str = ""  # ASALA_BACKUP_ALLOWED_DATABASE
+    # The exact LOCAL hosts a backup may read. Comma separated. Empty means
+    # every target is refused.
+    backup_allowed_hosts: str = ""  # ASALA_BACKUP_ALLOWED_HOSTS
+    # The age PUBLIC recipient key the artifact is encrypted to. It cannot
+    # decrypt anything, so it is safe to store as a repository secret.
+    backup_age_recipient: str = ""  # ASALA_BACKUP_AGE_RECIPIENT
+    # Absolute paths to the external programs, when they are not on PATH.
+    backup_pg_dump_bin: str = ""  # ASALA_BACKUP_PG_DUMP_BIN
+    backup_pg_restore_bin: str = ""  # ASALA_BACKUP_PG_RESTORE_BIN
+    backup_age_bin: str = ""  # ASALA_BACKUP_AGE_BIN
+    # The PostgreSQL client major version to use, e.g. "16". Empty means the
+    # newest installed client wins, which is the historical behaviour.
+    #
+    # A machine can have several clients installed side by side, and the
+    # newest one is not necessarily the one that matches the server. When
+    # this is set, BOTH pg_dump and pg_restore must be that version. If the
+    # pinned version is not installed the run is REFUSED - never a fallback
+    # to a different version, because a fallback would defeat the pin.
+    backup_pg_client_version: str = ""  # ASALA_BACKUP_PG_CLIENT_VERSION
+    # The exact database name a RESTORE may write to. Comma separated. Empty
+    # means "fall back to ASALA_BACKUP_ALLOWED_DATABASE".
+    #
+    # A restore WRITES to its target, so the target needs its own gate. It is
+    # normally a different database from the one that was backed up - a
+    # disposable target - and it is never taken from ASALA_DATABASE_URL.
+    backup_restore_allowed_database: str = ""  # ASALA_BACKUP_RESTORE_ALLOWED_DATABASE
+    # The exact LOCAL hosts a RESTORE may write to. Comma separated. Empty
+    # means "fall back to ASALA_BACKUP_ALLOWED_HOSTS". A remote host is
+    # refused even when it is listed here.
+    backup_restore_allowed_hosts: str = ""  # ASALA_BACKUP_RESTORE_ALLOWED_HOSTS
+
     @property
     def cors_origins(self) -> list[str]:
         return [o.strip() for o in self.cors_allowed_origins.split(",") if o.strip()]
