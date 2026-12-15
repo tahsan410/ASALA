@@ -55,12 +55,26 @@ class ToolPaths:
     age: str
 
 
-def _resolve(name: str, configured: str | None, *, discover=None) -> str:
+def _resolve(
+    name: str,
+    configured: str | None,
+    *,
+    discover=None,
+    pinned: bool = False,
+) -> str:
     """Find one executable, or refuse with a clear message.
 
     The order is: the configured path, then the discoverer (a convenience
     lookup for the places these tools are usually installed), then PATH.
     There is no guessing beyond that, and a missing program is a refusal.
+
+    `pinned` says that a version was demanded. When it is set, the PATH
+    fallback is **not** used if the discovery found nothing: the whole
+    point of a pin is that this exact version is used, so silently running
+    a different client found on PATH would defeat it. On a machine where
+    several PostgreSQL versions are installed - or where the pinned version
+    is simply absent while some other version is on PATH - the run is
+    refused instead.
     """
     if configured and configured.strip():
         candidate = configured.strip()
@@ -76,9 +90,18 @@ def _resolve(name: str, configured: str | None, *, discover=None) -> str:
         if found:
             return found
 
-    found = shutil.which(name)
-    if found:
-        return found
+    if not pinned:
+        found = shutil.which(name)
+        if found:
+            return found
+
+    if pinned:
+        raise ExecutableMissing(
+            f"Refused: '{name}' was not found in the pinned version. The "
+            f"pinned PostgreSQL client version is required so that a backup "
+            f"and its restore use the same client. Install that version, or "
+            f"clear the version pin."
+        )
 
     raise ExecutableMissing(
         f"Refused: '{name}' was not found. It is required to create or restore a backup. "
@@ -93,6 +116,7 @@ def resolve_tools(
     pg_restore_bin: str | None = None,
     age_bin: str | None = None,
     pg_client_version: str | None = None,
+    windows: bool | None = None,
 ) -> ToolPaths:
     """Resolve all three programs. Raises `ExecutableMissing` if any is absent.
 
@@ -104,17 +128,27 @@ def resolve_tools(
 
     An explicitly configured path always wins over the pin. The pin changes
     the fallback order, it does not override a deliberate choice.
+
+    `windows` overrides the platform detection for the client discovery and
+    exists so the Windows branch can be exercised on any host.
     """
+    pinned = bool(pg_client_version and str(pg_client_version).strip())
     return ToolPaths(
         pg_dump=_resolve(
             "pg_dump",
             pg_dump_bin,
-            discover=lambda: find_postgres_tool("pg_dump", version=pg_client_version),
+            pinned=pinned,
+            discover=lambda: find_postgres_tool(
+                "pg_dump", version=pg_client_version, windows=windows
+            ),
         ),
         pg_restore=_resolve(
             "pg_restore",
             pg_restore_bin,
-            discover=lambda: find_postgres_tool("pg_restore", version=pg_client_version),
+            pinned=pinned,
+            discover=lambda: find_postgres_tool(
+                "pg_restore", version=pg_client_version, windows=windows
+            ),
         ),
         age=_resolve("age", age_bin),
     )
@@ -170,7 +204,27 @@ def _version_dir_matches(directory_name: str, wanted: tuple[int, ...]) -> bool:
     return installed[0] == wanted[0]
 
 
-def find_postgres_tool(name: str, *, version: str | None = None) -> str | None:
+def _running_on_windows() -> bool:
+    """True when this process is running on Windows.
+
+    **Why this is a function and not a bare `os.name` check.** The Windows
+    discovery branch is the part of this module that needs the most care, so
+    it has to be testable on every platform. Faking the platform by
+    assigning to `os.name` does not work: `pathlib.Path` reads `os.name`
+    when it is instantiated and would then try to build a `WindowsPath`,
+    which cannot exist on a POSIX host. The platform is therefore selected
+    through an explicit, overridable predicate, and the tests drive that
+    predicate instead of the global `os` module.
+    """
+    return os.name == "nt"
+
+
+def find_postgres_tool(
+    name: str,
+    *,
+    version: str | None = None,
+    windows: bool | None = None,
+) -> str | None:
     """Find a PostgreSQL client tool, optionally pinned to a version.
 
     PostgreSQL installs its client tools into a version-specific directory
@@ -197,6 +251,10 @@ def find_postgres_tool(name: str, *, version: str | None = None) -> str | None:
     This is a convenience lookup only. It never guesses a path that does not
     exist, and it is only used when the operator has not configured an
     explicit path.
+
+    `windows` overrides the platform detection. It exists so the Windows
+    discovery branch can be exercised on any host; when it is `None` the
+    real platform decides.
     """
     wanted: tuple[int, ...] | None = None
     if version is not None and str(version).strip():
@@ -206,7 +264,8 @@ def find_postgres_tool(name: str, *, version: str | None = None) -> str | None:
             # ignoring it would run an arbitrary client.
             return None
 
-    if os.name != "nt":
+    on_windows = _running_on_windows() if windows is None else windows
+    if not on_windows:
         # POSIX: the client comes from PATH, so there is nothing to scan.
         resolved = shutil.which(name)
         if resolved is None:

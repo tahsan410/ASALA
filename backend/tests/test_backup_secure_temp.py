@@ -269,11 +269,16 @@ def test_the_backup_work_directory_is_private(monkeypatch, tmp_path):
     recipient = age_recipient_or_skip(age, key_file)
 
     seen: list[Path] = []
+    modes: list[int] = []
     real = pipeline_module.private_directory
 
     def spy(prefix: str) -> Path:
         directory = real(prefix)
         seen.append(directory)
+        # The mode is read HERE, while the directory still exists. The
+        # backup removes the work directory when it finishes, so reading the
+        # mode afterwards would stat a path that is already gone.
+        modes.append(stat.S_IMODE(directory.stat().st_mode))
         return directory
 
     monkeypatch.setattr(pipeline_module, "private_directory", spy)
@@ -290,12 +295,11 @@ def test_the_backup_work_directory_is_private(monkeypatch, tmp_path):
     assert seen, "the private work directory was never created"
     workdir = seen[0]
 
-    # The directory was private while it existed. Its mode is checked now,
-    # because the directory is removed at the end of the backup - but the
-    # helper's own contract is what matters, and the test above proves the
-    # helper's mode directly.
+    # The directory was private while it existed. Its mode was captured at
+    # creation time, inside the spy, because the backup removes the
+    # directory before this point.
     if POSIX:
-        assert stat.S_IMODE(workdir.stat().st_mode) == DIRECTORY_MODE
+        assert modes == [DIRECTORY_MODE]
 
     # The dump inside it was never left behind.
     assert not (workdir / "dump.sql").exists()

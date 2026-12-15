@@ -294,6 +294,92 @@ With the corrected layout and the plugin present, the toolchain was re-verified 
 
 **Conclusion on the plugin question, now with the fix in place:** the plugin is installed in CI, the toolchain matches the upstream tarball, and no required CI test depends on it being absent. The local Windows shim-path robustness gap described above is a separate, still-open developer-machine issue and is deliberately not addressed by this commit.
 
+### The second CI run: two genuine defects the first run had masked
+
+With the age install fixed, the next run got further and exposed two real defects that had been hidden behind the earlier install failure. Neither was caused by the CI configuration — both were **product and test defects** that the local Windows machine could not reveal, because the suite had never run on POSIX.
+
+#### 1. The pinning tests could not run on Linux at all
+
+`backend/tests/test_backup_tool_pinning.py` selected the Windows discovery branch by assigning to the global `os` module:
+
+```python
+monkeypatch.setattr(os, "name", "nt")
+```
+
+`pathlib.Path` reads `os.name` **when it is instantiated** and picks its concrete class from it. On a POSIX host, assigning `os.name = "nt"` therefore makes every subsequent `Path(...)` call try to construct a `WindowsPath`, which cannot exist there:
+
+```
+pathlib._abc.UnsupportedOperation: cannot instantiate 'WindowsPath' on your system
+```
+
+Twenty of the twenty-two pinning tests failed on Linux for that reason alone, while the three genuinely POSIX-specific tests passed. The suite passed locally on Windows only because `WindowsPath` *is* constructible there — the tests were green on the one platform where the trick happens to work.
+
+**The fix** was to stop faking the platform through the global `os` module. `app/backup/tools.py` now exposes the platform decision through a single overridable predicate:
+
+```python
+def _running_on_windows() -> bool:
+    return os.name == "nt"
+```
+
+and `find_postgres_tool` / `resolve_tools` accept an explicit `windows=` override. The tests drive that override instead of `os.name`, so `pathlib` is never corrupted and the Windows discovery branch is now exercised on **every** platform — which is a strict improvement in coverage, because the branch was previously only ever exercised on Windows.
+
+`os.name` is now referenced in exactly one place in the module, inside that predicate.
+
+#### 2. A pinned client version was silently bypassed by the PATH
+
+The Windows job failed with:
+
+```
+tests/test_backup_tool_pinning.py::test_the_pin_makes_a_missing_version_a_refusal FAILED
+E   Failed: DID NOT RAISE <class 'app.backup.tools.ExecutableMissing'>
+```
+
+This one was a **real product bug**, not a test artefact. `resolve_tools` resolved a client through `_resolve`, which consulted the version-aware discovery first and then fell back to `shutil.which(name)`:
+
+```python
+if discover is not None:
+    found = discover()
+    if found:
+        return found
+
+found = shutil.which(name)   # <-- ran even when a pin was set
+```
+
+When the pinned version was **not** installed, the discovery correctly returned nothing — and then the PATH fallback quietly supplied a client of a **different** version. On the CI runner that meant `pg_dump` 16 was pinned and `pg_dump` 18 was actually used, with no error and no warning. The pin silently did nothing.
+
+That defeats the purpose of the pin, which exists so that a backup and its restore use the same client. A client of the wrong version is worse than no client at all, so the run must be refused.
+
+**The fix** gives `_resolve` a `pinned` flag. When a version was demanded and the discovery found nothing, the PATH fallback is skipped and the call is refused with a message that says the pinned version was not found. With no pin, the PATH fallback behaves exactly as before.
+
+Two regression tests were added alongside it:
+
+- `test_a_pin_is_not_bypassed_by_a_client_found_on_the_path` — with a pin of 16, only 18 installed, and a client reachable on PATH, the call is refused.
+- `test_without_a_pin_a_client_on_the_path_is_still_used` and `test_without_a_pin_the_path_fallback_is_used_when_nothing_is_installed` — the PATH fallback is unchanged when no pin was demanded.
+
+#### 3. A test inspected a directory the backup had already deleted
+
+`test_the_backup_work_directory_is_private` failed on Linux with:
+
+```
+FileNotFoundError: [Errno 2] No such file or directory: '/tmp/asala-backup-b7dec5fd2df3e496'
+```
+
+The test called `workdir.stat()` *after* `create_backup` had returned. But `create_backup` removes the work directory in its `finally` block, so the directory is gone by then — and the `if POSIX:` guard meant the failing `stat()` only ever ran on POSIX. The test's own comment claimed the mode was checked "now, because the directory is removed at the end of the backup", which is precisely the reason it could not be checked there.
+
+**The fix** captures the mode inside the spy, at the moment the directory is created and while it still exists:
+
+```python
+def spy(prefix: str) -> Path:
+    directory = real(prefix)
+    seen.append(directory)
+    modes.append(stat.S_IMODE(directory.stat().st_mode))
+    return directory
+```
+
+The mode is now asserted against the value observed at creation time, which is the property the test actually claims to check.
+
+**After these fixes** the full backend suite passes on the local Windows machine at `1090 passed, 406 skipped` — the previous baseline of `1087` plus the three new regression tests — and the backup suite at `324 passed, 40 skipped`, unchanged.
+
 ---
 
 ## Preserved work

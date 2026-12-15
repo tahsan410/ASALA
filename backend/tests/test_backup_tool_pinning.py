@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+import app.backup.tools as tools_module
 from app.backup.tools import (
     ExecutableMissing,
     find_postgres_tool,
@@ -93,7 +94,7 @@ def fake_age(tmp_path):
 def test_no_pin_keeps_the_newest_version(fake_installs, monkeypatch):
     """Backward compatibility: with no pin, the newest installed client wins."""
     _make_installs(fake_installs, ["16", "17", "18"])
-    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(tools_module, "_running_on_windows", lambda: True)
 
     resolved = find_postgres_tool("pg_dump")
 
@@ -105,7 +106,7 @@ def test_no_pin_keeps_the_newest_version(fake_installs, monkeypatch):
 def test_no_pin_still_finds_a_single_install(fake_installs, monkeypatch):
     """The ordinary single-install case still works."""
     _make_installs(fake_installs, ["18"])
-    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(tools_module, "_running_on_windows", lambda: True)
 
     resolved = find_postgres_tool("pg_restore")
 
@@ -118,7 +119,7 @@ def test_no_pin_keeps_the_newest_across_two_roots(fake_installs, monkeypatch):
     _make_installs(fake_installs, ["16"])
     _make_installs(fake_installs / "x86", ["19"])
     monkeypatch.setenv("ProgramFiles(x86)", str(fake_installs / "x86"))
-    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(tools_module, "_running_on_windows", lambda: True)
 
     resolved = find_postgres_tool("pg_dump")
 
@@ -132,7 +133,7 @@ def test_no_pin_keeps_the_newest_across_two_roots(fake_installs, monkeypatch):
 def test_a_pinned_version_selects_that_version(fake_installs, monkeypatch):
     """With 16 and 18 present, the pin picks 16 - not the newest."""
     _make_installs(fake_installs, ["16", "18"])
-    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(tools_module, "_running_on_windows", lambda: True)
 
     resolved = find_postgres_tool("pg_dump", version="16")
 
@@ -143,7 +144,7 @@ def test_a_pinned_version_selects_that_version(fake_installs, monkeypatch):
 def test_a_pinned_version_selects_a_patch_release_of_the_same_major(fake_installs, monkeypatch):
     """A pin names a MAJOR version, so `16.2` satisfies a pin of `16`."""
     _make_installs(fake_installs, ["16.2", "18"])
-    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(tools_module, "_running_on_windows", lambda: True)
 
     resolved = find_postgres_tool("pg_dump", version="16")
 
@@ -154,7 +155,7 @@ def test_a_pinned_version_selects_a_patch_release_of_the_same_major(fake_install
 def test_a_pinned_version_that_is_not_installed_is_refused(fake_installs, monkeypatch):
     """The result is None - NEVER a fallback to another version."""
     _make_installs(fake_installs, ["16", "18"])
-    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(tools_module, "_running_on_windows", lambda: True)
 
     assert find_postgres_tool("pg_dump", version="17") is None
 
@@ -162,7 +163,7 @@ def test_a_pinned_version_that_is_not_installed_is_refused(fake_installs, monkey
 def test_a_pinned_version_does_not_fall_back_to_path(fake_installs, monkeypatch):
     """With a pin and no matching install, PATH is not used as a fallback."""
     _make_installs(fake_installs, ["18"])
-    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(tools_module, "_running_on_windows", lambda: True)
 
     # A `pg_dump` on PATH would satisfy an unpinned lookup. With a pin it
     # must not, because it is not the pinned version.
@@ -177,7 +178,7 @@ def test_a_pinned_version_does_not_fall_back_to_path(fake_installs, monkeypatch)
 def test_an_unparseable_pin_is_a_refusal(fake_installs, monkeypatch):
     """A pin that is not a version refuses; it is not treated as 'no pin'."""
     _make_installs(fake_installs, ["18"])
-    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(tools_module, "_running_on_windows", lambda: True)
 
     assert find_postgres_tool("pg_dump", version="not-a-version") is None
     assert find_postgres_tool("pg_dump", version="16.x") is None
@@ -186,7 +187,7 @@ def test_an_unparseable_pin_is_a_refusal(fake_installs, monkeypatch):
 def test_a_blank_pin_is_the_same_as_no_pin(fake_installs, monkeypatch):
     """An empty or whitespace pin does not refuse anything."""
     _make_installs(fake_installs, ["16", "18"])
-    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(tools_module, "_running_on_windows", lambda: True)
 
     resolved = find_postgres_tool("pg_dump", version="   ")
 
@@ -200,7 +201,7 @@ def test_a_non_numeric_directory_does_not_crash_the_scan(fake_installs, monkeypa
     dev_bin = fake_installs / "PostgreSQL" / "dev" / "bin"
     dev_bin.mkdir(parents=True)
     (dev_bin / "pg_dump.exe").write_text("fake", encoding="utf-8")
-    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(tools_module, "_running_on_windows", lambda: True)
 
     resolved = find_postgres_tool("pg_dump")
 
@@ -214,7 +215,7 @@ def test_a_pinned_version_ignores_the_non_numeric_directory(fake_installs, monke
     dev_bin = fake_installs / "PostgreSQL" / "dev" / "bin"
     dev_bin.mkdir(parents=True)
     (dev_bin / "pg_dump.exe").write_text("fake", encoding="utf-8")
-    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(tools_module, "_running_on_windows", lambda: True)
 
     assert find_postgres_tool("pg_dump", version="16") is None
 
@@ -266,7 +267,7 @@ def test_the_configured_path_still_wins_even_when_it_is_not_a_version(tmp_path, 
 def test_the_version_pin_is_applied_to_both_tools(fake_installs, monkeypatch, fake_age):
     """`resolve_tools(pg_client_version="16")` gives both tools from 16."""
     _make_installs(fake_installs, ["16", "18"])
-    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(tools_module, "_running_on_windows", lambda: True)
 
     tools = resolve_tools(age_bin=fake_age, pg_client_version="16")
 
@@ -277,7 +278,7 @@ def test_the_version_pin_is_applied_to_both_tools(fake_installs, monkeypatch, fa
 def test_the_pin_makes_a_missing_version_a_refusal(fake_installs, monkeypatch, fake_age):
     """With a pin that is not installed, the run is refused, not silently changed."""
     _make_installs(fake_installs, ["18"])
-    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(tools_module, "_running_on_windows", lambda: True)
 
     with pytest.raises(ExecutableMissing) as info:
         resolve_tools(age_bin=fake_age, pg_client_version="16")
@@ -288,7 +289,7 @@ def test_the_pin_makes_a_missing_version_a_refusal(fake_installs, monkeypatch, f
 def test_without_a_pin_the_tools_are_still_resolved(fake_installs, monkeypatch, fake_age):
     """No pin means no refusal: the default path is unchanged."""
     _make_installs(fake_installs, ["18"])
-    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(tools_module, "_running_on_windows", lambda: True)
 
     tools = resolve_tools(age_bin=fake_age)
 
@@ -296,14 +297,81 @@ def test_without_a_pin_the_tools_are_still_resolved(fake_installs, monkeypatch, 
     assert Path(tools.pg_restore).parent.parent.name == "18"
 
 
+def test_a_pin_is_not_bypassed_by_a_client_found_on_the_path(
+    fake_installs, monkeypatch, fake_age
+):
+    """A pin that is not installed is a refusal, even when PATH has a client.
+
+    This is a real defect that the Windows CI run caught. The discovery
+    found no client in the pinned version, and the resolution then fell
+    back to `shutil.which("pg_dump")`. On a machine where some *other*
+    PostgreSQL client was on the PATH - which is exactly what the CI
+    runner had - the backup silently ran with the wrong client and the
+    pin did nothing at all.
+
+    The pin exists so that a backup and its restore use the same client.
+    A client of a different version is worse than no client at all, so
+    the run must be refused.
+    """
+    _make_installs(fake_installs, ["18"])
+    monkeypatch.setattr(tools_module, "_running_on_windows", lambda: True)
+    # A different version of the client is reachable on the PATH.
+    monkeypatch.setattr(
+        tools_module.shutil, "which", lambda name: f"/somewhere/else/{name}.exe"
+    )
+
+    with pytest.raises(ExecutableMissing) as info:
+        resolve_tools(age_bin=fake_age, pg_client_version="16")
+
+    assert "pg_dump" in str(info.value)
+
+
+def test_without_a_pin_a_client_on_the_path_is_still_used(
+    fake_installs, monkeypatch, fake_age
+):
+    """The PATH fallback still works when no version was demanded.
+
+    The installed version directory is preferred when there is one, so the
+    PATH lookup is only reached when nothing was found in the usual
+    install locations. The point of this test is that the PATH fallback is
+    NOT disabled when no pin was demanded - the pin must not make the
+    lookup stricter than it was.
+    """
+    _make_installs(fake_installs, ["18"])
+    monkeypatch.setattr(tools_module, "_running_on_windows", lambda: True)
+    monkeypatch.setattr(
+        tools_module.shutil, "which", lambda name: f"/somewhere/else/{name}.exe"
+    )
+
+    tools = resolve_tools(age_bin=fake_age)
+
+    # The installed 18 directory is preferred over the PATH entry.
+    assert Path(tools.pg_dump).parent.parent.name == "18"
+    assert Path(tools.pg_restore).parent.parent.name == "18"
+
+
+def test_without_a_pin_the_path_fallback_is_used_when_nothing_is_installed(
+    fake_installs, monkeypatch, fake_age
+):
+    """With nothing installed, the PATH is still consulted when no pin is set."""
+    _make_installs(fake_installs, [])
+    monkeypatch.setattr(tools_module, "_running_on_windows", lambda: True)
+    monkeypatch.setattr(
+        tools_module.shutil, "which", lambda name: f"/somewhere/else/{name}.exe"
+    )
+
+    tools = resolve_tools(age_bin=fake_age)
+
+    assert tools.pg_dump == "/somewhere/else/pg_dump.exe"
+    assert tools.pg_restore == "/somewhere/else/pg_restore.exe"
+
+
 # ---- POSIX -------------------------------------------------------------------------------------------
 
 
 def test_on_posix_a_pin_is_honoured_only_by_a_matching_client(monkeypatch):
     """On POSIX the pin is checked against the version the client reports."""
-    monkeypatch.setattr(os, "name", "posix")
-
-    import app.backup.tools as tools_module
+    monkeypatch.setattr(tools_module, "_running_on_windows", lambda: False)
 
     monkeypatch.setattr(tools_module.shutil, "which", lambda name: "/usr/bin/pg_dump")
     monkeypatch.setattr(
@@ -312,15 +380,13 @@ def test_on_posix_a_pin_is_honoured_only_by_a_matching_client(monkeypatch):
         lambda executable, wanted: wanted[0] == 16,
     )
 
-    assert find_postgres_tool("pg_dump", version="16") == "/usr/bin/pg_dump"
-    assert find_postgres_tool("pg_dump", version="18") is None
+    assert find_postgres_tool("pg_dump", version="16", windows=False) == "/usr/bin/pg_dump"
+    assert find_postgres_tool("pg_dump", version="18", windows=False) is None
 
 
 def test_on_posix_an_unverifiable_client_does_not_satisfy_the_pin(monkeypatch):
     """A client that cannot be asked its version does not satisfy a pin."""
-    monkeypatch.setattr(os, "name", "posix")
-
-    import app.backup.tools as tools_module
+    monkeypatch.setattr(tools_module, "_running_on_windows", lambda: False)
 
     monkeypatch.setattr(tools_module.shutil, "which", lambda name: "/usr/bin/pg_dump")
     monkeypatch.setattr(
@@ -329,15 +395,13 @@ def test_on_posix_an_unverifiable_client_does_not_satisfy_the_pin(monkeypatch):
         lambda executable, wanted: False,
     )
 
-    assert find_postgres_tool("pg_dump", version="16") is None
+    assert find_postgres_tool("pg_dump", version="16", windows=False) is None
 
 
 def test_on_posix_without_a_pin_the_path_is_used(monkeypatch):
     """Without a pin, POSIX behaviour is unchanged."""
-    monkeypatch.setattr(os, "name", "posix")
-
-    import app.backup.tools as tools_module
+    monkeypatch.setattr(tools_module, "_running_on_windows", lambda: False)
 
     monkeypatch.setattr(tools_module.shutil, "which", lambda name: "/usr/bin/pg_dump")
 
-    assert find_postgres_tool("pg_dump") == "/usr/bin/pg_dump"
+    assert find_postgres_tool("pg_dump", windows=False) == "/usr/bin/pg_dump"
