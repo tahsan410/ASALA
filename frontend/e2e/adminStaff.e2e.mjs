@@ -11,8 +11,8 @@
 //
 // The journey drives the REAL backend and the REAL local PostgreSQL database.
 // The accounts come from the environment (OWNER_EMAIL, OWNER_PASSWORD,
-// OWNER_SECRET, STAFF_EMAIL, STAFF_PASSWORD, STAFF_SECRET) or from the file
-// named by JOURNEY_ENV. Nothing here touches production.
+// OWNER_TOTP_SECRET, STAFF_EMAIL, STAFF_PASSWORD, STAFF_TOTP_SECRET) or from
+// the file named by JOURNEY_ENV. Nothing here touches production.
 import { chromium } from 'playwright';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -24,10 +24,10 @@ const ENV_FILE = process.env.JOURNEY_ENV ?? join('..', 'backend', '_journey_env.
 const ENV_KEYS = [
   'OWNER_EMAIL',
   'OWNER_PASSWORD',
-  'OWNER_SECRET',
+  'OWNER_TOTP_SECRET',
   'STAFF_EMAIL',
   'STAFF_PASSWORD',
-  'STAFF_SECRET',
+  'STAFF_TOTP_SECRET',
 ];
 
 // The storage keys are read from the source, so the journey reads exactly what
@@ -161,7 +161,7 @@ async function signIn(page, email, password, secret) {
 const page = await newPage();
 
 // 1. The Owner signs in and sees the staff tab.
-await signIn(page, env.OWNER_EMAIL, env.OWNER_PASSWORD, env.OWNER_SECRET);
+await signIn(page, env.OWNER_EMAIL, env.OWNER_PASSWORD, env.OWNER_TOTP_SECRET);
 await page.waitForSelector('.admin-app', { timeout: 20000 });
 ok('the Owner signs in and the admin app appears', true);
 
@@ -216,18 +216,35 @@ const catalogueState = await page.evaluate(async (tokenKey) => {
   return {
     total: body.permissions.length,
     reserved: body.permissions.filter((permission) => permission.reserved === true).length,
+    reservedCodes: body.permissions
+      .filter((permission) => permission.reserved === true)
+      .map((permission) => permission.code)
+      .sort(),
+    ownerOnlyCodes: body.permissions
+      .filter((permission) => permission.ownerOnly === true)
+      .map((permission) => permission.code)
+      .sort(),
+    grantableCodes: body.permissions
+      .filter((permission) => permission.ownerOnly !== true && permission.reserved !== true)
+      .map((permission) => permission.code)
+      .sort(),
   };
 }, KEYS.token);
 ok('the catalogue holds 24 codes', catalogueState.total === 24, String(catalogueState.total));
 ok(
-  'the catalogue marks the six reserved codes',
-  catalogueState.reserved === 6,
+  'the catalogue marks the one reserved future code',
+  catalogueState.reserved === 1,
   String(catalogueState.reserved),
 );
+ok(
+  'the reserved code is shipments.manage',
+  catalogueState.reservedCodes.join(',') === 'shipments.manage',
+  catalogueState.reservedCodes.join(','),
+);
 
-// The picker shows one box per M6 code. The six owner-only codes and the six
-// reserved codes are both held back, so the browser shows 12 boxes and never
-// one for a reserved code.
+// The picker shows one box per grantable staff code. The six owner-only codes
+// and the one reserved code are both held back, so the browser shows 17 boxes
+// and never one for a reserved code.
 //
 // The Owner row itself has no boxes at all: the Owner holds every permission
 // implicitly, so there is nothing to tick. The count therefore comes from a
@@ -237,7 +254,14 @@ const offeredPerRow = await regularRow
   .first()
   .locator('.admin-permission input[type="checkbox"]')
   .count();
-ok('the picker offers the 12 M6 codes', offeredPerRow === 12, String(offeredPerRow));
+ok('the picker offers the 17 grantable codes', offeredPerRow === 17, String(offeredPerRow));
+ok(
+  'the picker offers exactly the grantable codes and never a reserved one',
+  offeredPerRow === catalogueState.grantableCodes.length &&
+    catalogueState.grantableCodes.length === 17 &&
+    !catalogueState.grantableCodes.includes('shipments.manage'),
+  `grantable=${catalogueState.grantableCodes.length} reserved=${catalogueState.reservedCodes.join(',')}`,
+);
 
 const staffRow = page.locator('.admin-staff-row', { hasText: env.STAFF_EMAIL });
 const staffBoxes = await staffRow.locator('.admin-permission input[type="checkbox"]').count();
@@ -286,7 +310,7 @@ await shot(page, 'admin-staff-final');
 
 // 7. A regular Admin sees no staff tab and cannot open the staff area.
 const staffPage = await newPage();
-await signIn(staffPage, env.STAFF_EMAIL, env.STAFF_PASSWORD, env.STAFF_SECRET);
+await signIn(staffPage, env.STAFF_EMAIL, env.STAFF_PASSWORD, env.STAFF_TOTP_SECRET);
 await staffPage.waitForSelector('.admin-app', { timeout: 20000 });
 ok('the regular member signs in', true);
 
