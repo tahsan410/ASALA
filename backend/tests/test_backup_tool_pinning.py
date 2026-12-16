@@ -74,9 +74,17 @@ def _make_installs(root: Path, versions: list[str], tools: list[str] = ("pg_dump
 
 @pytest.fixture
 def fake_installs(tmp_path, monkeypatch):
-    """Point the Windows discovery at a temporary directory of fake installs."""
+    """Point the Windows discovery at a temporary directory of fake installs.
+
+    `ProgramData` is redirected as well, because the discovery also looks
+    at the Chocolatey layout under `<ProgramData>\\chocolatey\\lib`. Without
+    this, a machine that really has `psql16` installed - which is exactly
+    the CI runner - would leak a real client into a test that is about a
+    fake one, and the test would pass or fail for the wrong reason.
+    """
     monkeypatch.setenv("ProgramFiles", str(tmp_path))
     monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path / "no-x86"))
+    monkeypatch.setenv("ProgramData", str(tmp_path / "no-program-data"))
     return tmp_path
 
 
