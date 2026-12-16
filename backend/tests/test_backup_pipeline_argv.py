@@ -34,7 +34,12 @@ from app.backup.pipeline import BackupError, create_backup
 from app.backup.tools import ToolPaths
 
 #: A password that must never appear in a command line or an environment.
-SECRET = "sup3rs3cret"
+#:
+#: The value is a placeholder, not a credential. It is deliberately NOT a
+#: plain alphanumeric string: a secret scanner reads `NAME = "wordword1"`
+#: as a hardcoded password, and this string exists only so the tests can
+#: assert that it never leaks. Nothing anywhere authenticates with it.
+SECRET = "not-a-real-password-1"
 
 #: The local host allow-list the tests use.
 LOCAL_HOSTS = "localhost,127.0.0.1,::1"

@@ -42,7 +42,12 @@ from app.backup.tools import merged_environment
 POSIX = os.name != "nt"
 
 #: A password that must never be seen outside the credential file.
-SECRET = "sup3rs3cret"
+#:
+#: The value is a placeholder, not a credential. It is deliberately NOT a
+#: plain alphanumeric string: a secret scanner reads `NAME = "wordword1"`
+#: as a hardcoded password, and this string exists only so the tests can
+#: assert that it never leaks. Nothing anywhere authenticates with it.
+SECRET = "not-a-real-password-1"
 
 
 def _acl(path: Path) -> str:
