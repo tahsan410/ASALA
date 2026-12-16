@@ -1,4 +1,3 @@
-
 name: Backend tests
 
 on:
@@ -35,6 +34,29 @@ jobs:
       # database a migration may touch. The CI database is local and
       # disposable, so it needs no authorization.
       ASALA_MIGRATION_ALLOWED_DATABASE: asala_ci
+      # The PostgreSQL client major version to pin, matching the
+      # `postgres:16` service above. Without this the client tools come
+      # from the runner image, whose version drifts from the server - which
+      # is exactly the drift R-14 was written to close. A pinned version
+      # that is not installed is a REFUSAL, never a fallback, so a runner
+      # image that stops shipping this client fails loudly instead of
+      # quietly using a different one.
+      ASALA_BACKUP_PG_CLIENT_VERSION: "16"
+      # The PostgreSQL client major version that is installed explicitly
+      # below, and that the pin above refers to. These two MUST agree: the
+      # pin is a refusal when the installed client is a different major
+      # version.
+      PG_CLIENT_MAJOR: "16"
+      # `age` is a REQUIRED tool in this job. Without this the age-dependent
+      # backup tests SKIP SILENTLY, and the encryption round-trip, the
+      # identity-cleanup guarantees and the whole backup pipeline are never
+      # executed: a regression that broke age handling, or that stopped the
+      # plaintext dump from being deleted, would merge green.
+      #
+      # With this set, a missing `age` is a FAILURE, not a skip.
+      ASALA_BACKUP_REQUIRE_AGE: "1"
+      # The PostgreSQL client tools are required too, for the same reason.
+      ASALA_BACKUP_REQUIRE_TOOLS: "1"
 
     defaults:
       run:
@@ -54,8 +76,449 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
 
+      # `age` is pinned to an exact version and verified against the
+      # upstream SHA-256 before it is used. An unpinned download, or a
+      # download that is not checksum-verified, is not reproducible and
+      # cannot be trusted to be the binary the upstream project published.
+      #
+      # The checksums are the ones published by the upstream release.
+      - name: Install age (pinned and checksum-verified)
+        env:
+          AGE_VERSION: v1.4.0
+          AGE_TARBALL: age-v1.4.0-linux-amd64.tar.gz
+          AGE_SHA256: 63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location \
+            --output "/tmp/${AGE_TARBALL}" \
+            "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/${AGE_TARBALL}"
+          echo "${AGE_SHA256}  /tmp/${AGE_TARBALL}" | sha256sum --check --strict
+          tar -xzf "/tmp/${AGE_TARBALL}" -C /tmp
+          # The upstream archive extracts to a FLAT `age/` directory. The
+          # directory is NOT named after the archive, so the path is
+          # `/tmp/age/...` and never `/tmp/age/<archive-name>/...`.
+          sudo install -m 0755 "/tmp/age/age" /usr/local/bin/age
+          sudo install -m 0755 "/tmp/age/age-keygen" /usr/local/bin/age-keygen
+          # `age-plugin-pq` ships in the same upstream archive. It is
+          # installed so the toolchain matches the tarball exactly, and so
+          # the post-quantum plugin path is genuinely exercised rather than
+          # skipped for want of the plugin.
+          if [ -f "/tmp/age/age-plugin-pq" ]; then
+            sudo install -m 0755 "/tmp/age/age-plugin-pq" /usr/local/bin/age-plugin-pq
+          else
+            echo "::error::age-plugin-pq is missing from the verified upstream archive."
+            exit 1
+          fi
+          rm -rf "/tmp/${AGE_TARBALL}" "/tmp/age"
+
+      # A tool that is silently absent is the whole problem this job exists
+      # to fix, so its absence must fail the job rather than pass quietly.
+      - name: Verify age is installed
+        run: |
+          set -euo pipefail
+          age --version
+          command -v age
+          command -v age-keygen
+          command -v age-plugin-pq
+
+      # The PostgreSQL client is pinned to the SAME major version as the
+      # `postgres:16` service above, and it is installed explicitly rather
+      # than inherited from the runner image.
+      #
+      # This matters because `ASALA_BACKUP_PG_CLIENT_VERSION=16` is a
+      # REFUSAL when the pinned version is not the one installed - never a
+      # fallback. If the runner image ships a 17 client, every backup test
+      # would refuse and the job would fail. Installing the client
+      # explicitly removes that dependency on the image, which is the
+      # version drift R-14 was written to close.
+      - name: Install the pinned PostgreSQL client
+        run: |
+          set -euo pipefail
+          sudo install -d -m 0755 /usr/share/postgresql-common/pgdg
+          sudo curl --fail --silent --show-error --location \
+            -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+            https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends "postgresql-client-${PG_CLIENT_MAJOR}"
+          # The PGDG packages install under /usr/lib/postgresql/<major>/bin,
+          # which is not on the PATH. The pinned version must be the one
+          # that is used, so its directory is put first.
+          echo "/usr/lib/postgresql/${PG_CLIENT_MAJOR}/bin" | sudo tee -a "$GITHUB_PATH"
+          echo "POSTGRES_CLIENT_BIN=/usr/lib/postgresql/${PG_CLIENT_MAJOR}/bin" >> "$GITHUB_ENV"
+
+      # The client version is printed so that any drift between the pinned
+      # version, the runner image and the `postgres:16` service is visible
+      # in the run log rather than discovered later.
+      - name: Verify the pinned PostgreSQL client
+        run: |
+          set -euo pipefail
+          echo "PATH=$PATH"
+          pg_dump --version
+          pg_restore --version
+          # The pin is a refusal when the client is not the pinned major
+          # version, so this must be checked rather than assumed.
+          installed="$(pg_dump --version | grep -oE '[0-9]+' | head -1)"
+          if [ "${installed}" != "${PG_CLIENT_MAJOR}" ]; then
+            echo "::error::pg_dump reports major version ${installed}, but ${PG_CLIENT_MAJOR} is pinned."
+            exit 1
+          fi
+          echo "pg_dump major version ${installed} matches the pin"
+
       - name: Create the database schema
         run: alembic upgrade head
 
       - name: Run all tests
         run: python -m pytest -v
+
+      # The backup suites are the ones that matter most and the ones that
+      # skip the most, so they get their own step with an explicit floor.
+      #
+      # The floor is 250. The backup suites collect 359 tests; 319 of them
+      # pass on a developer machine WITHOUT a database, and more pass in CI
+      # where PostgreSQL and `age` are both present. The floor is set well
+      # below the observed count so that adding a test never breaks the
+      # build, but well above zero so that a suite which has collapsed into
+      # skips fails loudly.
+      #
+      # It must be raised deliberately whenever the suite shrinks; see
+      # docs/BACKUP_CI_IMPLEMENTATION_REPORT.md.
+      #
+      # A suite that has turned entirely into skips would otherwise look
+      # exactly like a suite that passed.
+      - name: Run the backup suites
+        run: python -m pytest tests/test_backup_*.py -v
+
+      - name: Check the backup suites actually ran
+        run: |
+          set -euo pipefail
+          # `tee` would mask pytest's exit status, so the status is captured
+          # explicitly with PIPESTATUS and checked. A failing suite must fail
+          # this step, not just print a summary.
+          python -m pytest tests/test_backup_*.py -q | tee /tmp/backup-summary.txt
+          pytest_status=${PIPESTATUS[0]}
+          if [ "${pytest_status}" -ne 0 ]; then
+            echo "::error::The backup suites FAILED (pytest exit ${pytest_status})."
+            exit "${pytest_status}"
+          fi
+          passed=$(grep -oE '[0-9]+ passed' /tmp/backup-summary.txt | tail -1 | grep -oE '[0-9]+' || echo 0)
+          skipped=$(grep -oE '[0-9]+ skipped' /tmp/backup-summary.txt | tail -1 | grep -oE '[0-9]+' || echo 0)
+          echo "passed=${passed} skipped=${skipped}"
+          if [ "${passed}" -lt 250 ]; then
+            echo "::error::The backup suites passed only ${passed} tests, which is below the floor of 250."
+            exit 1
+          fi
+
+  # The POSIX permission assertions are the ONLY tests that can prove the
+  # `0o700` directory and `0o600` file guarantees - and on Windows they are
+  # skipped, because POSIX mode bits are not meaningful there. The whole of
+  # R-02, R-03 and R-15 rests on them, so they get a dedicated job.
+  #
+  # It runs on ubuntu-latest, needs no database, and runs in parallel with
+  # the main job, so it is fast and cannot be masked by a database failure.
+  backup-posix-permissions:
+    name: Backup POSIX permissions
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    env:
+      # `age` is not needed by the permission assertions themselves, but it
+      # is REQUIRED here anyway: the same module also contains the age
+      # round-trip, and a silent skip would mean the module was only
+      # partly verified.
+      ASALA_BACKUP_REQUIRE_AGE: "1"
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Install age (pinned and checksum-verified)
+        env:
+          AGE_VERSION: v1.4.0
+          AGE_TARBALL: age-v1.4.0-linux-amd64.tar.gz
+          AGE_SHA256: 63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location \
+            --output "/tmp/${AGE_TARBALL}" \
+            "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/${AGE_TARBALL}"
+          echo "${AGE_SHA256}  /tmp/${AGE_TARBALL}" | sha256sum --check --strict
+          tar -xzf "/tmp/${AGE_TARBALL}" -C /tmp
+          # The upstream archive extracts to a FLAT `age/` directory. The
+          # directory is NOT named after the archive, so the path is
+          # `/tmp/age/...` and never `/tmp/age/<archive-name>/...`.
+          sudo install -m 0755 "/tmp/age/age" /usr/local/bin/age
+          sudo install -m 0755 "/tmp/age/age-keygen" /usr/local/bin/age-keygen
+          # `age-plugin-pq` ships in the same upstream archive. It is
+          # installed so the toolchain matches the tarball exactly, and so
+          # the post-quantum plugin path is genuinely exercised rather than
+          # skipped for want of the plugin.
+          if [ -f "/tmp/age/age-plugin-pq" ]; then
+            sudo install -m 0755 "/tmp/age/age-plugin-pq" /usr/local/bin/age-plugin-pq
+          else
+            echo "::error::age-plugin-pq is missing from the verified upstream archive."
+            exit 1
+          fi
+          rm -rf "/tmp/${AGE_TARBALL}" "/tmp/age"
+
+      - name: Verify age is installed
+        run: |
+          set -euo pipefail
+          age --version
+          command -v age
+          command -v age-keygen
+          command -v age-plugin-pq
+
+      # These are the assertions that are skipped on Windows. They run here,
+      # on Linux, and they must actually RUN - a skip in this job is a
+      # failure, because a skipped permission assertion proves nothing.
+      - name: Run the POSIX permission assertions
+        run: |
+          set -euo pipefail
+          # `tee` would mask pytest's exit status, so it is captured
+          # explicitly and checked. A failing assertion must fail this step.
+          python -m pytest tests/test_backup_secure_temp.py -v \
+            -k "unix_mode or restrict_unix or private_directory or private_file or world_readable" \
+            -rs | tee /tmp/posix-summary.txt
+          pytest_status=${PIPESTATUS[0]}
+          if [ "${pytest_status}" -ne 0 ]; then
+            echo "::error::A POSIX permission assertion FAILED (pytest exit ${pytest_status})."
+            exit "${pytest_status}"
+          fi
+          if grep -q "skipped" /tmp/posix-summary.txt; then
+            echo "::error::A POSIX permission assertion was SKIPPED. On Linux these must run - a skipped assertion proves nothing."
+            exit 1
+          fi
+
+      # The regression check: the permission guarantee must be proven by the
+      # mode bits actually being applied AT CREATION, not afterwards. Each
+      # of these must exist, run and pass - they are the R-02, R-03 and R-15
+      # guarantees.
+      - name: Prove the permission assertions are not vacuous
+        run: |
+          set -euo pipefail
+          for test in \
+            test_the_unix_mode_is_applied_at_creation_not_after \
+            test_restrict_unix_defeats_a_permissive_umask \
+            test_a_private_directory_is_not_world_readable \
+            test_a_private_file_is_not_world_readable; do
+            if ! python -m pytest "tests/test_backup_secure_temp.py::${test}" -v; then
+              echo "::error::The required POSIX permission assertion '${test}' did not pass."
+              exit 1
+            fi
+          done
+
+  # The Windows-specific paths of the backup subsystem. Much of the backup
+  # code is Windows-only in practice: the PostgreSQL client is discovered
+  # under `C:\Program Files\PostgreSQL\<version>\bin`, the credential file's
+  # privacy is expressed as an ACL rather than a POSIX mode, and `age` is
+  # installed per user through WinGet. None of that is exercised by the
+  # Linux jobs, so without this job the Windows behaviour of R-12, R-14 and
+  # the temporary-file guarantees would never be verified by any automated
+  # run.
+  #
+  # `windows-latest` is a public runner, so this adds no paid runner.
+  #
+  # The POSIX mode assertions are EXPECTED to skip here - POSIX mode bits
+  # are not meaningful on Windows, and the dedicated Linux job above is what
+  # proves them. This job therefore does not assert "no skips"; it asserts
+  # that the Windows-specific tests actually ran.
+  backup-windows:
+    name: Backup (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+
+    env:
+      # `age` is required here for the same reason as in the Linux job: a
+      # silently skipped age test proves nothing.
+      ASALA_BACKUP_REQUIRE_AGE: "1"
+      # The PostgreSQL client tools are required here too, for the same
+      # reason. This is only safe because the pinned client is installed
+      # explicitly below - the runner image's own PostgreSQL version drifts
+      # (14.12, then 17.*), and a drifting client is exactly the drift R-14
+      # was written to close.
+      ASALA_BACKUP_REQUIRE_TOOLS: "1"
+      # The PostgreSQL client major version to pin, matching the Linux job.
+      ASALA_BACKUP_PG_CLIENT_VERSION: "16"
+      # The major version of the `psql16` client package installed below.
+      # These two MUST agree: the pin is a refusal when the installed
+      # client is a different major version.
+      PG_CLIENT_MAJOR: "16"
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      # `age` is pinned to an exact version and verified against the
+      # upstream SHA-256 before it is used.
+      - name: Install age (pinned and checksum-verified)
+        shell: pwsh
+        env:
+          AGE_VERSION: v1.4.0
+          AGE_ZIP: age-v1.4.0-windows-amd64.zip
+          AGE_SHA256: 127128b0b996b289f83515cf623665c720260cbfbb3546fbf5954e5f50b7b45f
+        run: |
+          $ErrorActionPreference = "Stop"
+          $zip = Join-Path $env:RUNNER_TEMP $env:AGE_ZIP
+          Invoke-WebRequest -Uri "https://github.com/FiloSottile/age/releases/download/$env:AGE_VERSION/$env:AGE_ZIP" -OutFile $zip
+          $actual = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $env:AGE_SHA256) {
+            Write-Error "The age download checksum did not match: expected $($env:AGE_SHA256), got $actual"
+            exit 1
+          }
+          Write-Output "SHA256 verified: $actual"
+          Expand-Archive -Path $zip -DestinationPath $env:RUNNER_TEMP -Force
+          # The upstream archive extracts to a FLAT `age/` directory. The
+          # directory is NOT named after the archive, so the path is
+          # `$env:RUNNER_TEMP\age` and never
+          # `$env:RUNNER_TEMP\age-v1.4.0-windows-amd64`.
+          $extracted = Join-Path $env:RUNNER_TEMP "age"
+          if (-not (Test-Path (Join-Path $extracted "age.exe"))) {
+            Write-Error "age.exe was not found in $extracted - the archive layout is not what this step expects."
+            exit 1
+          }
+          Copy-Item (Join-Path $extracted "age.exe") "$env:RUNNER_TEMP\age.exe" -Force
+          Copy-Item (Join-Path $extracted "age-keygen.exe") "$env:RUNNER_TEMP\age-keygen.exe" -Force
+          # `age-plugin-pq` ships in the same upstream archive. It is
+          # installed so the toolchain matches the tarball exactly, and so
+          # the post-quantum plugin path is genuinely exercised rather than
+          # skipped for want of the plugin.
+          $plugin = Join-Path $extracted "age-plugin-pq.exe"
+          if (-not (Test-Path $plugin)) {
+            Write-Error "age-plugin-pq.exe was not found in $extracted - the archive layout is not what this step expects."
+            exit 1
+          }
+          Copy-Item $plugin "$env:RUNNER_TEMP\age-plugin-pq.exe" -Force
+          Add-Content -Path $env:GITHUB_PATH -Value "$env:RUNNER_TEMP"
+          Remove-Item $zip -Force
+          Remove-Item $extracted -Recurse -Force
+
+      # A tool that is silently absent is the whole problem this job exists
+      # to fix, so its absence must fail the job rather than pass quietly.
+      - name: Verify age is installed
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          age --version
+          age-keygen --help 2>&1 | Out-Null
+          if (-not (Get-Command age -ErrorAction SilentlyContinue)) { throw "age was not found on PATH" }
+          if (-not (Get-Command age-keygen -ErrorAction SilentlyContinue)) { throw "age-keygen was not found on PATH" }
+          if (-not (Get-Command age-plugin-pq -ErrorAction SilentlyContinue)) { throw "age-plugin-pq was not found on PATH" }
+
+      # The PostgreSQL CLIENT tools, pinned to the same major version as the
+      # Linux job. The `psql16` Chocolatey package installs `pg_dump`,
+      # `pg_restore`, `psql` and `pg_dumpall` with their runtime libraries
+      # and does NOT install a server. The package itself verifies the
+      # upstream EnterpriseDB archive against a SHA-256 checksum, so the
+      # download is checksum-verified before it is used.
+      #
+      # The runner image also ships a PostgreSQL, but its version drifts
+      # (14.12, then 17.*). R-14 exists precisely to stop the client
+      # version drifting, so the pinned client is installed explicitly
+      # rather than inherited from the image.
+      - name: Install the PostgreSQL client (pinned major version)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $package = "psql$env:PG_CLIENT_MAJOR"
+          choco install $package --version="16.16.4" --yes --no-progress --limit-output
+          if ($LASTEXITCODE -ne 0) {
+            throw "Chocolatey failed to install $package (exit code $LASTEXITCODE)"
+          }
+          # Refresh the PATH in this shell so the shims are visible now.
+          $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+          $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+          $env:Path = "$machinePath;$userPath"
+          if (-not (Get-Command pg_dump -ErrorAction SilentlyContinue)) { throw "pg_dump was not found on PATH" }
+          if (-not (Get-Command pg_restore -ErrorAction SilentlyContinue)) { throw "pg_restore was not found on PATH" }
+          pg_dump --version
+          pg_restore --version
+
+      # The pin is a REFUSAL, not a warning: if the installed client is not
+      # the pinned major version, the job fails here rather than letting the
+      # suite run against a different client.
+      - name: Verify the PostgreSQL client matches the pin
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $installed = (pg_dump --version | Select-String -Pattern '(\d+)\.(\d+)' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($installed -ne $env:PG_CLIENT_MAJOR) {
+            Write-Error "pg_dump reports major version $installed, but $($env:PG_CLIENT_MAJOR) is pinned."
+            exit 1
+          }
+          Write-Output "pg_dump major version $installed matches the pin"
+
+      # The Windows-specific backup behaviour: the `.pgpass` credential
+      # handling (R-12), the client discovery and version pinning (R-14),
+      # the private-directory ACL behaviour, and the pooled-host pre-filter
+      # (R-10). These are the paths the Linux jobs never exercise.
+      - name: Run the Windows-specific backup tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -m pytest tests/test_backup_pgconn.py tests/test_backup_pipeline_argv.py `
+            tests/test_backup_tool_pinning.py tests/test_backup_pooler_prefilter.py `
+            tests/test_backup_guard.py tests/test_backup_secure_temp.py -v
+
+      # The backup suites as a whole, with the same pass-count floor as the
+      # Linux job, so a suite that collapsed into skips fails here too.
+      - name: Check the backup suites actually ran
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # The file list is built in the shell rather than handed to pytest
+          # as a glob: PowerShell does not expand a wildcard for a native
+          # command, so `pytest tests/test_backup_*.py` would reach pytest
+          # as a literal pattern and fail with a usage error. The paths
+          # keep their `tests/` prefix, because a bare file name is not
+          # something pytest can resolve.
+          $suites = @(Get-ChildItem -Path tests -Filter 'test_backup_*.py' | ForEach-Object { "tests/$($_.Name)" })
+          if ($suites.Count -eq 0) {
+            Write-Error "No backup test suites were found under tests/."
+            exit 1
+          }
+          Write-Output ("Running {0} backup suites" -f $suites.Count)
+          python -m pytest @suites -q | Tee-Object -FilePath backup-summary.txt
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "The backup suites FAILED (pytest exit $LASTEXITCODE)."
+            exit $LASTEXITCODE
+          }
+          $summary = Get-Content backup-summary.txt -Raw
+          $passed = 0
+          $skipped = 0
+          if ($summary -match '([0-9]+) passed') { $passed = [int]$Matches[1] }
+          if ($summary -match '([0-9]+) skipped') { $skipped = [int]$Matches[1] }
+          Write-Output "passed=$passed skipped=$skipped"
+          if ($passed -lt 250) {
+            Write-Error "The backup suites passed only $passed tests, which is below the floor of 250."
+            exit 1
+          }

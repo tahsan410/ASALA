@@ -19,3 +19,5 @@ Built to run on free-tier infrastructure first, with a documented path to paid h
 ## Backups
 
 Encrypted database backups to Dropbox are planned but not implemented. Production data must not be treated as recoverable until backup and restore testing is complete. See `docs/BACKUP_OPERATIONS.md`.
+
+A local-only backup and restore tool exists (`backend/app/backup/`) and is tested against a local disposable database. Both the backup source and the restore target pass the same fail-closed guard, which refuses every remote database, so it cannot yet protect production.

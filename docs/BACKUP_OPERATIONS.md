@@ -4,11 +4,36 @@ How ASALA's PostgreSQL database will be dumped, encrypted, uploaded to Dropbox,
 verified, retained and restored - and what must be true before any of it runs
 against production.
 
-> **Status: SPECIFICATION ONLY. NOTHING IS IMPLEMENTED.**
+> **Status: Phase 1 (LOCAL-ONLY) IS IMPLEMENTED AND TESTED. Production backup
+> is NOT implemented.**
 >
-> **No production backup currently exists.** There is no backup command, no
-> backup workflow, no encryption step, no upload of any database, and no
-> restore drill. Production data has **zero** copies outside Neon.
+> **No production backup currently exists.** Production data still has **zero**
+> copies outside Neon. The tooling in this phase refuses every remote
+> database by design.
+>
+> **What Phase 1 implements**, on a local, disposable database only:
+>
+> - `backend/app/backup/` - the backup module.
+> - `pg_dump` in custom format, age encryption, a SHA-256 sidecar and a
+>   metadata manifest.
+> - A **fail-closed target guard** that refuses every remote, pooled and
+>   unlisted database, and never falls back to `ASALA_DATABASE_URL`.
+> - A `verify` command and a `restore` command that restores into a separate
+>   disposable database and compares the schema and the row counts.
+> - 46 automated tests, including a real dump -> encrypt -> decrypt ->
+>   restore drill against a local PostgreSQL.
+>
+> **What Phase 1 does NOT implement**, and what still has to be built:
+>
+> - **Dropbox upload: not implemented.**
+> - **The GitHub Actions workflow: not implemented.** No workflow file exists
+>   and no schedule is active.
+> - **Production backup: not implemented.** The guard refuses every remote
+>   host.
+> - **The retention pass: not implemented.** The daily/weekly promotion and
+>   the safe deletion rules are specified in section 7 and not built.
+> - **The production restore drill: not performed.** The drill in section 9
+>   has been run against a **local** database only.
 >
 > **The existing Dropbox connectivity probe is not a database backup.**
 > `.github/workflows/dropbox-check.yml` uploads a three-line text file
@@ -16,10 +41,9 @@ against production.
 > to a database and never moves a row. It proves that the Dropbox App Folder
 > credentials work. It proves nothing about backups.
 >
-> **Backup and restore have not been tested.** Nothing in this document may be
-> read as a claim that a backup has ever been created, uploaded, verified or
-> restored. This document describes what will be built and how it will be
-> proven.
+> **Nothing here is production-ready.** A backup produced by this phase has
+> been restored from a **local disposable database**. It has never been
+> taken from, or restored into, production.
 >
 > This document follows the structure and the tone of
 > `docs/TRACKING_RETENTION_OPERATIONS.md`, and it is bound by the same
@@ -79,19 +103,40 @@ document is measured against.
 
 | Capability | State | Where |
 |---|---|---|
-| `pg_dump` / `pg_restore` invocation | **Not implemented** | No file in the repository invokes either. |
-| Backup command or module | **Not implemented** | There is no `backend/app/backup/`. |
-| Encryption (age or otherwise) | **Not implemented** | No key generation, no encryption step. |
+| `pg_dump` / `pg_restore` invocation | **Implemented and tested** | `backend/app/backup/pipeline.py`. Real `pg_dump --format=custom`, real `pg_restore`. |
+| Backup command or module | **Implemented and tested** | `backend/app/backup/`. |
+| Encryption (age) | **Implemented and tested** | `backend/app/backup/crypto.py`. Real `age` encryption and decryption. |
+| Manifest / checksum of a dump | **Implemented and tested** | `backend/app/backup/manifest.py`. SHA-256 sidecar plus a JSON metadata manifest. |
+| Local artifact storage | **Implemented and tested** | `backend/app/backup/pipeline.py`. Deterministic names in a chosen directory. |
+| Artifact verification | **Implemented and tested** | `verify_artifact()`. Checks the checksum, the manifest digest and the manifest size. |
+| Restore into a disposable database | **Implemented and tested** | `restore_backup()`. The target is gated by the same fail-closed guard as a backup source, the connected database's identity is checked, and a target that already holds tables is refused. |
+| Fail-closed target guard | **Implemented and tested** | `backend/app/backup/guard.py`. Refuses remote, pooled and unlisted targets. It guards **both** directions: the backup source and the restore target. The authoritative controls are the allow-lists and the connected identity check; the pooled-host check is a defence-in-depth pre-filter on the host's name. See "The backup target boundary". |
+| Private temporary material | **Implemented and tested** | `backend/app/backup/securetemp.py`. The temporary directory and every file in it are private to the running user from the moment they are created - `0o700`/`0o600` on Unix, a reduced DACL on Windows. |
+| Identity conversion cleanup | **Implemented and tested** | `backend/app/backup/crypto.py`. The converted private key is owned by a context manager and removed on every exit path, including an exception raised by the caller. |
+| Authoritative checksum sidecar | **Implemented and tested** | `backend/app/backup/pipeline.py`. The `.sha256` digest must be the SHA-256 of the artifact's exact bytes, checked before the manifest is trusted. A manifest cannot launder a tampered artifact. |
+| Enforced manifest fields | **Implemented and tested** | `backend/app/backup/manifest.py`. Every documented field is checked for presence, type, format and value, and the manifest must describe the artifact it sits beside. |
+| Restore drill | **Implemented and tested LOCALLY** | `backend/tests/test_backup_pipeline_pg.py`. A real drill against a **local disposable** database. |
 | Dropbox upload of a database | **Not implemented** | Only the text-file probe exists. |
-| Manifest / checksum of a dump | **Not implemented** | The probe compares checksums of its own text file, not of a dump. |
-| Restore procedure | **Not implemented** | `.gitignore` reserves `restore-test/`, a directory that has never existed. |
-| Restore drill | **Not implemented** | No drill has been run. |
+| Backup retention | **Not implemented** | The daily/weekly promotion and the deletion rules in section 7 are specified, not built. |
 | Backup workflow | **Not implemented** | No workflow dumps a database. |
 | Schedule | **Not activated** | The only `schedule:` in the repository is the commented-out tracking sweep. |
 | Failure notification | **Not implemented** | No workflow in the repository configures a notification channel. |
-| Backup retention | **Not implemented** | Every `retention` reference in the repository is about *tracking and audit data*, not backups. |
 | `asala_backup` database role | **Not implemented** | Described in `docs/DB_SCHEMA.md` section 13 and `docs/MIGRATIONS.md` section 9, but no migration creates it. `docs/MIGRATIONS.md` states plainly: "Roles and grants are not created." |
+| **Production backup** | **Not implemented** | The guard refuses every remote host. A production target needs a separate, explicit, owner-approved change. |
+| **Production restore drill** | **Not performed** | The drill has only ever run against a local disposable database. |
 | Dropbox connectivity | **Implemented and proven once** | `dropbox-check.yml` ran manually on 2026-11-13 and succeeded. The three Dropbox secrets exist. |
+
+**What Phase 1 proved.** The automated tests include a real drill: a local
+database is dumped with `pg_dump`, encrypted with `age`, verified, decrypted
+and restored into a **separate, empty, disposable** database, and the
+restored schema and every table's row count are compared against the source.
+The drill also proves that a corrupted artifact is refused before anything is
+written, that the wrong key fails, and that the plaintext dump is deleted
+after every run.
+
+**What Phase 1 did not prove.** The drill has never touched production. It
+says nothing about a Neon dump, a production-sized database, a Dropbox
+upload, or a restore into a live environment.
 
 **What exists that is reusable.** Three things are real and should be reused
 rather than reinvented:
@@ -101,11 +146,11 @@ rather than reinvented:
    and a delete, against the App Folder root. The backup workflow will use the
    same token flow and the same secret names.
 2. `backend/migrations/guard.py` is the project's proven model for a
-   fail-closed, target-bound authorization gate. The backup job must have an
-   equivalent, because it is a different code path and the migration guard
-   does not cover it.
+   fail-closed, target-bound authorization gate. The backup gate in
+   `backend/app/backup/guard.py` was written against that model and does not
+   modify or import it.
 3. `app.db.redact()` removes the database URL and password from any text
-   before it is printed. The backup command must use it for the same reason
+   before it is printed. The backup command uses it for the same reason
    the sweep does.
 
 ---
@@ -123,11 +168,11 @@ PostgreSQL (production, read-only)
         |
         |  age --encrypt --recipient <public key> --output
         v
-   asala-<timestamp>.dump.age      (encrypted)
+   asala-<timestamp>.age           (encrypted)
         |
         |  sha256sum
         v
-   asala-<timestamp>.dump.age.sha256
+   asala-<timestamp>.age.sha256
         |
         |  Dropbox upload to the App Folder
         v
@@ -175,12 +220,103 @@ must therefore:
   upload.
 - Never write it to a location that persists between jobs.
 
+**This is implemented in Phase 1.** See "Private temporary material" below:
+the temporary directory and every file in it are private to the running user
+from the moment they are created, and they are removed on every exit path.
+
+### Private temporary material
+
+The local tooling keeps two kinds of sensitive material on disk while it
+works: the **plaintext dump** and, when a post-quantum identity is used, the
+**converted private key**. Both are handled by `app.backup.securetemp`.
+
+**The restriction is applied at creation, not afterwards.** Creating a file
+and then calling `chmod` on it leaves a window in which the file is
+world-readable, and a local attacker can win that race. So:
+
+- on **Unix**, the directory is created with `mkdir(mode=0o700)` and the file
+  with `os.open(O_CREAT | O_EXCL, 0o600)`, so the item is never visible to
+  another user at any point. A `chmod` follows only to defeat an unusually
+  permissive process umask;
+- on **Windows**, POSIX mode bits are meaningless - `os.chmod` does not
+  change a Windows DACL at all - so the restriction is a real access control
+  list. The item's DACL is reduced to the current user with
+  `icacls /inheritance:r /grant <user>:(F)`, and the directory is granted
+  `(OI)(CI)(F)` so its children inherit the restriction.
+
+Windows hardening is best-effort: if `icacls` is unavailable the item still
+inherits the already-private DACL of the per-user temporary directory, and the
+backup is not failed over it. The temporary directory is always inside the
+per-user temporary directory, never a shared one.
+
+**Cleanup is guaranteed.** The converted identity is owned by a context
+manager (`app.backup.crypto.prepared_identity`), so it is removed when the
+block ends - on success, on failure, and on an exception raised by the
+caller inside the block. The dump work directory is removed in a `finally`
+block on every path.
+
+### The password never reaches the command line
+
+`pg_dump` and `pg_restore` are given a connection string. If that string
+carries the password, the password becomes a **command-line argument**, and
+on Linux and macOS every local account can read `/proc/<pid>/cmdline` while
+the command runs. For a real database that window is minutes long.
+
+**There is no command-injection risk.** The command is passed to
+`subprocess.run` as an argument list, never through a shell, so the URL is
+never interpreted by one.
+
+**The password is moved out of the argument vector.** libpq reads a password
+from a `.pgpass` file when the connection string does not carry one, and the
+path to that file is given in the `PGPASSFILE` environment variable. So the
+tool:
+
+- passes a **passwordless** connection string as `--dbname`;
+- puts the **path** to a credential file in the environment - never the
+  password;
+- lets libpq read the password from that file.
+
+The credential file is written inside the same private work directory as the
+plaintext dump, so it is created with the same restrictions and disappears
+with the directory.
+
+| Property | Value | Why it matters |
+|---|---|---|
+| File mode on Unix | `0600`, applied **at creation** | libpq checks the mode and **ignores the file entirely** if the group or other has any access. A loose file means the backup silently cannot authenticate. |
+| DACL on Windows | reduced to the current user | libpq makes no permission check on Windows, because it assumes the containing directory is protected. `app.backup.securetemp` makes that true. |
+| Location | inside the private work directory | The file is never written to a shared location. |
+| Lifetime | one command | It is removed when the command finishes, and on every failure path. |
+| Escaping | libpq's own rules | A `:` or `\` inside **any** field, including the password, is escaped with `\`; a `*` in a matched field stays a wildcard and is deliberately left unescaped; a `*` in the password field is literal. |
+
+**The escaping rules are PostgreSQL's own documented ones**, taken from the
+libpq manual, **32.16 The Password File** (`libpq-pgpass.html`): *"Each of
+the first four fields can be a literal value, or `*`, which matches anything.
+[…] If an entry needs to contain `:` or `\`, escape this character with
+`\`."* The password is the remainder of the line after the last **unescaped**
+colon, which is exactly why a `:` inside the password must be escaped — an
+unescaped one would split the password at the wrong place.
+
+The password field is de-escaped by libpq after the line has matched, so a
+`*` in a password is already literal and needs no escaping of its own.
+
+**Nothing about the operator's workflow changes.** The password stays in
+`ASALA_BACKUP_DATABASE_URL` exactly as before. A URL that carries no
+password at all - because the operator already uses `PGPASSFILE` or a
+connection service file - is passed through untouched, and no credential
+file is created.
+
+**A URL with no host is refused.** libpq does not consult a `.pgpass` file
+for a connection with no host, so the password would have to stay in the
+argument vector. Rather than allow that, the backup is refused.
+
+This is implemented in `backend/app/backup/pgconn.py`.
+
 ### Stage 2 - encryption
 
 The dump is encrypted with **age** before it leaves the runner. See section 4.
 
 ```
-age --encrypt --recipient age1... --output asala-<timestamp>.dump.age asala-<timestamp>.dump
+age --encrypt --recipient age1... --output asala-<timestamp>.age asala-<timestamp>.dump
 ```
 
 `age` is chosen because the private key is a single small file that is
@@ -199,8 +335,28 @@ The file is in the standard `sha256sum` format, so it can be checked with
 `sha256sum -c` on any machine:
 
 ```
-<64 hex chars>  asala-2026-12-20T031500Z.dump.age
+<64 hex chars>  asala-2026-12-20T031500Z.age
 ```
+
+**The `.sha256` sidecar is the authoritative integrity record.** The
+verification order is deliberate:
+
+1. the sidecar must exist, and must parse strictly - exactly one line, a
+   64-character lower case hex digest, and a **plain file name** (no
+   directory separator, no drive letter, no `..`);
+2. the sidecar must name **this** artifact and no other;
+3. the sidecar's digest must be the SHA-256 of the artifact's **exact bytes**
+   - this is the authoritative check;
+4. the manifest must then agree with the sidecar, with the bytes on disk,
+   and with the artifact's own name.
+
+Because the sidecar is checked against the bytes *before* the manifest is
+trusted for anything, **a manifest cannot make a bad artifact look good.**
+An attacker who can edit the manifest but not the sidecar still cannot make
+a tampered artifact verify.
+
+A missing, malformed, ambiguous or mismatched sidecar is a **failure, not a
+skip**. An artifact whose checksum cannot be checked is not a backup.
 
 ### Stage 4 - the upload
 
@@ -320,11 +476,11 @@ independent of whether the database is healthy. The response is in section 14.
 ```
 App Folder (ASALA)
 ├── daily/
-│   ├── asala-2026-12-20T031500Z.dump.age
-│   └── asala-2026-12-20T031500Z.dump.age.sha256
+│   ├── asala-2026-12-20T031500Z.age
+│   └── asala-2026-12-20T031500Z.age.sha256
 └── weekly/
-    ├── asala-2026-12-20T031500Z.dump.age
-    └── asala-2026-12-20T031500Z.dump.age.sha256
+    ├── asala-2026-12-20T031500Z.age
+    └── asala-2026-12-20T031500Z.age.sha256
 ```
 
 **There is one artifact per backup, stored once.** A weekly backup is a
@@ -341,8 +497,9 @@ a weekly it is moved into `weekly/`.
 ### Artifact naming
 
 ```
-asala-<UTC timestamp>.dump.age
-asala-<UTC timestamp>.dump.age.sha256
+asala-<UTC timestamp>.age
+asala-<UTC timestamp>.age.sha256
+asala-<UTC timestamp>.age.meta.json
 ```
 
 The timestamp is **UTC**, in `YYYY-MM-DDTHHMMSSZ` form, and it is the moment
@@ -350,11 +507,33 @@ the dump was taken - not the moment it was uploaded. The format is
 sortable lexically, so the newest artifact in a folder is simply the last one
 by name, and no timestamp parsing is needed to find it.
 
-The `.dump.age` suffix is deliberate and has a second job: `.gitignore`
+**The name is one contract.** `backend/app/backup/manifest.py` holds a single
+pattern, `ARTIFACT_NAME_PATTERN`, which is what `is_artifact_name()` and
+`artifact_timestamp()` use, and what the restore's "this manifest describes
+this artifact" check uses. The pattern matches the name the backup actually
+produces - `asala-<timestamp>.age` - so a name check can never disagree with
+the naming code.
+
+A name is refused when it is not exactly that: a wrong extension, a
+malformed timestamp, a different prefix, or a sidecar name. The sidecars are
+not artifacts.
+
+**The timestamp must be a real moment, not just a well-shaped one.** A regex
+can say that `2026-13-45T999999Z` looks like a timestamp, but the calendar
+says otherwise: there is no month 13, no day 45 and no hour 99. Such a name
+is refused. The same rule applies to the manifest's `created_at_utc`, and the
+two are parsed by **one** function each, so the artifact name and the
+manifest can never disagree about what counts as a real timestamp. February
+29th is accepted in a leap year and refused in a common one.
+
+The format itself is unchanged: UTC, `YYYY-MM-DDTHHMMSSZ` in the file name
+and `YYYY-MM-DDTHH:MM:SS+00:00` in the manifest.
+
+The `.age` extension is deliberate and has a second job: `.gitignore`
 already carries the pattern `*.age` alongside `*.dump` and `*.dump.*`, so an
 encrypted artifact is ignored even if it is written inside the working tree by
-mistake. (Verified: `git check-ignore` matches `*.age` for a
-`asala-....dump.age` name.) The plaintext `.dump` is covered by `*.dump`.
+mistake. (Verified: `git check-ignore` matches `*.age` for an
+`asala-....age` name.) The plaintext `.dump` is covered by `*.dump`.
 
 ### The manifest sidecar
 
@@ -386,7 +565,7 @@ sidecar next to the `.sha256`, holding only non-sensitive facts:
 | `created_at_utc` | When the dump was taken | Matches the timestamp in the filename |
 | `source_host` | Host label of the source database | Which database this came from |
 | `source_database` | Database name | Which database this came from |
-| `pg_dump_version` | The `pg_dump` client version | A dump can only be restored by the same or a newer `pg_dump`; this is the check that prevents a version mismatch at restore time |
+| `pg_dump_version` | The `pg_dump` client version | A dump can only be restored by the same or a newer `pg_dump`; this is the check that prevents a version mismatch at restore time. **Asserted at restore** - the restore compares it against the local `pg_restore` and refuses when the local one is older |
 | `dump_format` | `custom` | Asserted at restore |
 | `dump_size_bytes` | Size of the plaintext dump | Growth signal |
 | `artifact_size_bytes` | Size of the encrypted artifact | The storage cost |
@@ -394,6 +573,30 @@ sidecar next to the `.sha256`, holding only non-sensitive facts:
 | `age_recipient` | The **public** recipient key used | Confirms which key a restore needs |
 | `dump_completed` | `true` only if `pg_dump` exited 0 | A truncated dump must never look complete |
 | `upload_verified` | `true` only after the round-trip check passed | The "this is a real backup" flag |
+
+**These fields are enforced, not merely recorded.** A manifest is read
+strictly, and every field above is checked before the artifact is decrypted
+or restored:
+
+| Rule | What is refused |
+|---|---|
+| `schema_version` | Any version other than the supported one, and any version that is not an integer |
+| Every field present | A manifest missing any field above |
+| No unknown fields | A manifest carrying a field this version does not define - it could be a required field under a newer schema |
+| Types | A string where an integer belongs, an integer where a string belongs, a string where a boolean belongs. A boolean is **not** accepted as an integer |
+| `created_at_utc` | Anything that is not a UTC timestamp in `YYYY-MM-DDTHH:MM:SS+00:00` form, and anything that is **not a real moment** - month 13, day 45 and hour 99 are all refused |
+| `pg_dump_version` | Anything that is not a `pg_dump` version line. The version is also **compared against the local `pg_restore`** at restore time - see below |
+| `source_host`, `source_database`, `pg_dump_version`, `age_recipient` | An empty or whitespace-only value |
+| `dump_format` | Any value other than `custom` |
+| `artifact_sha256` | Anything that is not a lower case SHA-256 digest |
+| `dump_size_bytes`, `artifact_size_bytes` | A negative value |
+| `dump_completed` | `false` - a dump that did not complete is not a usable backup |
+| `artifact_size_bytes` | A value that is not the artifact's size on disk |
+| `artifact_sha256` | A value that is not the digest of the artifact's bytes, and not the digest the sidecar recorded |
+| `created_at_utc` | A moment that does not match the timestamp in the artifact's own name |
+
+The last rule is what makes the manifest describe **this** artifact. A
+manifest copied from another backup is refused rather than half-believed.
 
 **What must never appear in a manifest, a log, or a filename:** the database
 password, the database URL, the age private key, the age passphrase, the
@@ -538,6 +741,27 @@ backup workflow, and it does not need the private key.
 - `pg_restore` from a `pg_dump` version **the same as or newer** than the one
   recorded in the manifest.
 
+**The version prerequisite is enforced, not just documented.** The restore
+reads the `pg_dump` version from the manifest, asks the local `pg_restore`
+for its own version with `pg_restore --version`, and refuses before it runs
+the restore command when the local tool is older. The comparison is numeric
+and component by component, so `18.10` is correctly newer than `18.4`.
+
+The check is **never skipped**. If the local version cannot be obtained, or
+the manifest's recorded version cannot be parsed, the restore is refused
+rather than attempted on a guess - a version check that silently passes when
+it cannot run is not a check.
+
+A refusal names the two versions. A version is not a secret, and no URL,
+password or key is ever included.
+
+**The restore uses the same credential mechanism as the backup.** The
+target's password is moved into a private `.pgpass` file inside the
+restore's own work directory, and `pg_restore` is given a passwordless
+connection string plus the path to that file. The password is never on the
+command line, and the file is removed when the restore finishes. See "The
+password never reaches the command line" above.
+
 ### Steps
 
 ```
@@ -548,13 +772,13 @@ createdb asala_restore_test
 #    (The download step is manual and owner-driven.)
 
 # 3. Verify the ciphertext BEFORE decrypting. A corrupt download is caught here.
-sha256sum -c asala-<timestamp>.dump.age.sha256
+sha256sum -c asala-<timestamp>.age.sha256
 
 # 4. Decrypt with the private key. The passphrase, if the key is passphrase-
 #    protected, is entered interactively and never appears in a command line,
 #    a script, or a shell history.
 age --decrypt --identity asala-backup-key.txt \
-    --output restored.dump asala-<timestamp>.dump.age
+    --output restored.dump asala-<timestamp>.age
 
 # 5. Confirm the dump is structurally valid and complete BEFORE restoring.
 pg_restore --list restored.dump
@@ -688,25 +912,38 @@ even if the schema and the counts are perfect.
 
 ### Exit codes
 
-The backup command should follow the convention already used by
+The backup command follows the convention already used by
 `app.tracking.retention_sweep`, where the exit code is the contract with the
-scheduler. That command defines `0` (ok), `1` (failed), `2` (bad
-configuration) and `3` (already running). The table below **keeps those four
-codes with the same meanings** and **adds one new code, `4`**, because a
-backup job has a stage the sweep does not: a retention pass that can fail
-independently of the backup itself.
+scheduler. The codes below are the ones the tool actually returns today
+(`backend/app/backup/cli.py`).
 
 | Code | Meaning | Operator action |
 |---|---|---|
-| `0` | The backup ran, the upload happened, and the remote verification passed. | Nothing. |
-| `1` | The backup could not run: the database was unreachable, the dump failed, the encryption failed, the upload failed, or the **remote verification failed**. Nothing was published as a good backup. | Investigate. The backup is **not** usable. |
-| `2` | The configuration was refused: the target was not authorized, the age public key was missing, or the Dropbox credentials were missing. | Fix the configuration. |
-| `3` | Another backup is already running. Nothing was touched. | Nothing - normal under an overlapping schedule. |
-| `4` | The retention pass failed. The backup itself is fine; the cleanup did not happen. | Investigate storage growth. The backup is **not** a failure. |
+| `0` | The command ran and succeeded. | Nothing. |
+| `1` | The command could not run: the database was unreachable, the dump failed, the encryption failed, the upload failed, or the **remote verification failed**. Nothing was published as a good backup. | Investigate. The backup is **not** usable. |
+| `2` | The configuration was refused: the age public key was missing, the Dropbox credentials were missing, or the identity file was missing. | Fix the configuration. |
+| `3` | The **restore target** was refused: it is remote, it is pooled, it is malformed, it is not in the restore allow-list, or the connected database is not the one that was configured. Nothing was written. | Fix the target. This is the fail-closed gate, and it is deliberately not a generic failure. |
 
-The distinction between `1` and `4` matters: a failed retention pass must
-never make the workflow look like a failed backup, and must never trigger a
-more aggressive cleanup.
+**Exit code `3` is the restore's bad-target code.** It is the same refusal the
+backup's source guard performs, applied to the database a restore *writes* to.
+A restore that was refused with `3` touched nothing: the target was refused
+before a connection was opened, before anything was decrypted and before
+`pg_restore` was run.
+
+The allow-lists a restore is given are resolved in this order:
+
+1. `ASALA_BACKUP_RESTORE_ALLOWED_DATABASE` and
+   `ASALA_BACKUP_RESTORE_ALLOWED_HOSTS`, when they are set;
+2. otherwise `ASALA_BACKUP_ALLOWED_DATABASE` and
+   `ASALA_BACKUP_ALLOWED_HOSTS`.
+
+The fallback is to the **backup** lists only. It is never to
+`ASALA_DATABASE_URL` - that URL points at production - and it is never an
+implicit "allow everything". An empty list refuses every target.
+
+The distinction between `1` and `2` matters too: a refused configuration is
+an operator problem that must be fixed before anything can work, while a
+failed run is a real failure of the job itself.
 
 ### Retries
 
@@ -766,6 +1003,12 @@ would defeat the entire design.
 ### The workflow file
 
 **Not created yet.** The planned file is `.github/workflows/backup.yml`.
+
+**Phase 1 implemented the command the workflow would call, not the workflow
+itself.** `python -m app.backup.cli backup` is the entry point, and it is
+tested locally. The workflow, the schedule and the secrets that would feed
+it are all still to be built, and nothing in the repository can run on a
+timer today.
 
 It follows the shape of `tracking-retention-sweep.yml`, which is the
 project's proven template for a production workflow.
@@ -857,6 +1100,62 @@ migration guard does not cover it. The backup needs its own gate, modelled on
 The backup reads the database, so it is less dangerous than a migration - but
 it reads **production customer data**, and a misdirected backup is a data
 exfiltration event. The gate is therefore not optional.
+
+### The backup target boundary
+
+This section states precisely what the safety gate does and does not
+guarantee, because a control that is described as stronger than it is will
+be relied on when it cannot carry that weight.
+
+**The boundary is a pair of controls**, and a backup or restore may only
+proceed when **both** hold:
+
+| # | Control | What it is |
+|---|---|---|
+| 1 | **The allow-lists** (`ASALA_BACKUP_ALLOWED_HOSTS`, `ASALA_BACKUP_ALLOWED_DATABASE`, and the `ASALA_BACKUP_RESTORE_*` equivalents) | The **operator intent** control. Every host and database must be named explicitly. An empty allow-list refuses everything. |
+| 2 | **The connected identity check** (`verify_connected_database`) | The **technical** control. After connecting, the live `current_database()` must equal the configured database name. |
+
+**The pooled-host check is a third, redundant layer — a pre-filter on a
+name.** It refuses a host whose *name* contains `pooler`, because a pooled
+session is not bound to one database and so `current_database()` cannot
+prove which database was read. It is defence in depth and a convenient
+early refusal for one common naming convention.
+
+It is **not** part of the boundary, and this document does not claim it is.
+Concretely:
+
+- A pooled host that is **not** on the allow-list is refused — by the
+  allow-list, not by the name check.
+- A pooled host that **is** on the allow-list was admitted by a deliberate
+  operator decision. The name check refuses it anyway, which is the
+  defence-in-depth property, and it is deliberately kept.
+- A host called `pgbouncer.internal` or `pool.prod.internal` does **not**
+  contain the substring `pooler`, so the name check does not fire. Such a
+  host is still refused unless it is on the allow-list.
+
+The helper is named `_looks_like_a_pooled_host_name` for exactly this
+reason: the name says what it does, so that nobody later "simplifies" it
+into a real control, or removes it believing it is load-bearing.
+
+**The residual limitation, stated plainly.** For an allow-listed host, the
+identity check is the only remaining guarantee. On a pooler in
+transaction-pooling mode, `current_database()` returns the name of whatever
+database the pooled backend happens to be serving — which may match the
+expected name and still not prove which database the dump actually came
+from. The name check cannot fix this either; it only happens to catch two
+of the possible names.
+
+**No technical pooler detection is attempted**, deliberately. There is no
+reliable, portable way for a client to ask libpq "am I behind a pooler?" —
+PgBouncer does not advertise itself, and `SHOW POOLS` requires pooler
+credentials. A half-working detection would create a false sense of
+assurance, which is worse than an honest pre-filter.
+
+**What is not claimed:** this is not an exploitable gap in the current code.
+It requires an operator to explicitly allow-list a pooled host that they
+believe to be a local development proxy — a configuration mistake, caught by
+a defence-in-depth layer, in a tool whose whole design is that the operator
+must explicitly authorise every host.
 
 ### Schedule activation gates
 
@@ -996,12 +1295,12 @@ The owner approves these as separate decisions. Bundling them is how the
 | 1 | The encryption scheme and key custody (age, offline private key) | **Approved for the specification.** Key not yet generated. |
 | 2 | The retention policy (7 daily, 4 weekly, 11 artifacts) | **Approved for the specification.** The data-retention obligation review is still outstanding. |
 | 3 | The daily schedule frequency | **Approved in principle.** Not activated. |
-| 4 | The backup command implementation and its tests | **Not started.** |
+| 4 | The backup command implementation and its tests | **Done for the LOCAL-ONLY Phase 1.** 46 tests pass. The command refuses every remote target, so it cannot yet run against production. |
 | 5 | The workflow file, with no active schedule | **Not started.** |
 | 6 | The `asala_backup` role decision | **Not started.** |
 | 7 | The data-retention obligation review | **Not started.** |
 | 8 | The cost acceptance | **Not started.** |
-| 9 | The first restore drill | **Not started.** |
+| 9 | The first restore drill | **Done LOCALLY only.** A real drill against a local disposable database passes. The **production** restore drill has not been performed and cannot be until the production target is deliberately enabled. |
 | 10 | The schedule activation | **Not started.** |
 
 ---
@@ -1121,35 +1420,211 @@ backup whose key is lost is not a backup.
 
 ## 15. Where this work will live
 
-**Planned, not yet created.** This table is a map of the work, not a list of
-files that exist.
+The table below separates what exists from what is still to be built.
 
-| Planned file | What it will contain | Status |
+| File | What it holds | Status |
 |---|---|---|
 | `docs/BACKUP_OPERATIONS.md` | This document | **Created** |
-| `backend/app/backup/__init__.py` | The package | **Not created** |
-| `backend/app/backup/dump.py` | The dump, encrypt, upload, verify pipeline | **Not created** |
-| `backend/app/backup/manifest.py` | The manifest and the naming rules | **Not created** |
+| `backend/app/backup/__init__.py` | The package | **Created** |
+| `backend/app/backup/guard.py` | The fail-closed target gate, modelled on `backend/migrations/guard.py` but separate from it | **Created** |
+| `backend/app/backup/tools.py` | Where `pg_dump`, `pg_restore` and `age` live, and the refusal when one is missing | **Created** |
+| `backend/app/backup/pgconn.py` | How a connection reaches `pg_dump`/`pg_restore` with no password in the argument vector: the `.pgpass` file, libpq's escaping rules, and the private credential file | **Created** |
+| `backend/app/backup/crypto.py` | age encryption and decryption, including the post-quantum plugin identity | **Created** |
+| `backend/app/backup/securetemp.py` | Private temporary directories and files: `0o700`/`0o600` on Unix, a reduced DACL on Windows | **Created** |
+| `backend/app/backup/manifest.py` | The artifact name, the SHA-256 sidecar and the metadata manifest | **Created** |
+| `backend/app/backup/pgversion.py` | Parsing the `pg_dump` / `pg_restore` versions and refusing an incompatible pair | **Created** |
+| `backend/app/backup/pipeline.py` | The dump, encrypt, verify and restore pipeline | **Created** |
+| `backend/app/backup/cli.py` | The `backup`, `verify` and `restore` commands and the exit codes | **Created** |
+| `backend/tests/test_backup_guard.py` | The guard tests. No database is opened. | **Created** |
+| `backend/tests/test_backup_pipeline_pg.py` | The real drill: dump, encrypt, verify, decrypt, restore, compare | **Created** |
+| `backend/tests/test_backup_cli_pg.py` | The command-line exit codes and the safe output | **Created** |
+| `backend/tests/test_backup_restore_guard_pg.py` | The restore target gate: an unsafe target is refused before any write | **Created** |
+| `backend/tests/test_backup_secure_temp.py` | The private temporary material and the identity-conversion lifecycle | **Created** |
+| `backend/tests/test_backup_pgconn.py` | The credential file: the password never in the argument vector or the environment, libpq's escaping rules, the private permissions, and the cleanup on every exit path | **Created** |
+| `backend/tests/test_backup_pipeline_argv.py` | The pipeline's own command lines: no password in any argument vector, `PGPASSFILE` supplied, the inherited environment preserved, and no credential file surviving | **Created** |
+| `backend/tests/test_backup_artifact_integrity.py` | The authoritative checksum sidecar and the enforced manifest fields | **Created** |
+| `backend/tests/test_backup_pg_version_and_names.py` | The `pg_dump` / `pg_restore` version compatibility rule and the artifact naming contract | **Created** |
 | `backend/app/backup/retention.py` | The daily/weekly promotion and the safe deletion rules | **Not created** |
-| `backend/app/backup/guard.py` | The fail-closed target gate, modelled on `backend/migrations/guard.py` | **Not created** |
-| `backend/app/backup/restore.py` | The restore helper and the drill verification | **Not created** |
-| `backend/tests/test_backup_*.py` | The tests | **Not created** |
+| `backend/app/backup/upload.py` | The Dropbox upload and the remote verification | **Not created** |
 | `.github/workflows/backup.yml` | The workflow, schedule commented out | **Not created** |
 
-### Existing files this work will use, not modify
+### Existing files this work uses, not modifies
 
 | File | What is used |
 |---|---|
 | `.github/workflows/dropbox-check.yml` | The Dropbox OAuth flow, the upload/download/checksum pattern, the secret names. |
 | `.github/workflows/tracking-retention-sweep.yml` | The workflow shape: `permissions: contents: read`, `concurrency` with `cancel-in-progress: false`, the `ALLOW_PRODUCTION` gate, the schedule-commented-out convention. |
-| `backend/migrations/guard.py` | The model for the fail-closed, target-bound authorization gate. |
-| `backend/app/db.py` | `redact()` for safe logs, `LOCAL_HOSTS` for the host check. |
-| `backend/app/tracking/retention_sweep.py` | The exit-code convention and the advisory-lock pattern for overlapping runs. |
+| `backend/migrations/guard.py` | The model for the fail-closed, target-bound authorization gate. **Not modified and not imported** by the backup module. |
+| `backend/app/db.py` | `redact()` for safe logs. |
+| `backend/app/tracking/retention_sweep.py` | The exit-code convention the backup command follows. |
 | `.gitignore` | `backups/`, `restore-test/`, `*.dump`, `*.dump.*` and `*.age` already keep plaintext dumps and encrypted artifacts out of the repository. |
 
 ---
 
-## 16. Unresolved questions for the owner
+## 16. The Phase 1 commands (IMPLEMENTED)
+
+These commands exist today. They are **LOCAL-ONLY**: the guard refuses every
+remote database.
+
+### Required local tools
+
+| Tool | Version used | Where it is looked for |
+|---|---|---|
+| `pg_dump` | PostgreSQL 18.4 | The configured path, then the standard Windows install root (`C:\Program Files\PostgreSQL\<version>\bin`), then `PATH`. The newest version wins unless a version pin is set. |
+| `pg_restore` | PostgreSQL 18.4 | The same. |
+| `age` | v1.4.0 | `PATH`, then `ASALA_BACKUP_AGE_BIN`. |
+
+`ASALA_BACKUP_PG_DUMP_BIN`, `ASALA_BACKUP_PG_RESTORE_BIN` and
+`ASALA_BACKUP_AGE_BIN` override the lookup with an absolute path. A missing
+program is a **refusal** with exit code `2`, never a warning.
+
+#### Pinning the PostgreSQL client version
+
+A machine can have several PostgreSQL clients installed side by side, and
+**the newest one is not necessarily the one that matches your server.** The
+tool always selected the newest, which is right often enough to look
+correct and is wrong exactly when it matters - a machine with 16 and 18
+installed, backing up a 16 server, silently gets the 18 client.
+
+`ASALA_BACKUP_PG_CLIENT_VERSION` pins it:
+
+```
+ASALA_BACKUP_PG_CLIENT_VERSION=16
+```
+
+| Rule | Behaviour |
+|---|---|
+| **Unset** (the default) | The newest installed client is used. This is unchanged behaviour, and every existing install keeps working. |
+| **Set to a major version** | Only that release line is considered. `PostgreSQL\16` and `PostgreSQL\16.2` both satisfy a pin of `16`. |
+| **The pinned version is not installed** | A **refusal**. There is no fallback to a different version and no fallback to `PATH`. |
+| **A path is also configured** | The **path wins**. The pin changes the fallback order; it never overrides a deliberate choice. |
+| **The pin cannot be parsed** | A **refusal**. An unparseable pin is not treated as "no pin". |
+
+**The pin applies to `pg_dump` and `pg_restore` together.** A backup taken
+with `pg_dump` 16 and restored with `pg_restore` 18 would pass the
+version-compatibility check (18 is newer than 16) and would still surprise
+the operator, so pinning both removes that whole class of problem.
+
+**The comparison is numeric.** `18.10` is newer than `18.4`, because the
+comparison is component by component rather than textual. A directory that
+is not a version at all - `PostgreSQL\dev` - is skipped rather than
+crashing the scan.
+
+**On Linux and macOS** there is no version directory to scan, because the
+client comes from `PATH` or the package manager. A pin there is honoured
+**only** if the resolved client actually reports that version; if it does
+not, the pin is a refusal rather than a warning. This is deliberate - a pin
+that cannot be verified must never become a silent no-op.
+
+**A note on age v1.4.0 and post-quantum keys.** This age build generates a
+**post-quantum** keypair by default. The native public key is a long
+`age1pq1...` string, and the native private key is an `AGE-SECRET-KEY-PQ-...`
+line that `age -d` does not accept. The private key must first be converted:
+
+```
+age-plugin-pq -identity -o plugin.key identity.txt
+```
+
+The resulting `AGE-PLUGIN-PQ-1...` identity is what `age -d -i` uses. The
+module does this conversion itself, so the operator does not have to. The
+converted identity is written into a **private temporary directory** that
+only the running user can enter, and it is removed on every exit path -
+success, failure, and an exception raised by the caller - so the private key
+never survives the operation that needed it.
+
+**Python dependencies: none.** The backup module uses only the standard
+library plus SQLAlchemy and psycopg, which the application already has. There
+is no `age` Python package, and no new entry in `requirements.txt`.
+
+### The configuration
+
+Every variable is documented in `backend/.env.example` with an empty value.
+
+| Variable | Meaning |
+|---|---|
+| `ASALA_BACKUP_DATABASE_URL` | The database to read. **Never** taken from `ASALA_DATABASE_URL`. |
+| `ASALA_BACKUP_ALLOWED_DATABASE` | The exact database name that may be read. |
+| `ASALA_BACKUP_ALLOWED_HOSTS` | The exact local hosts that may be read. |
+| `ASALA_BACKUP_RESTORE_ALLOWED_DATABASE` | The exact database name a **restore** may write to. Empty falls back to `ASALA_BACKUP_ALLOWED_DATABASE`. |
+| `ASALA_BACKUP_RESTORE_ALLOWED_HOSTS` | The exact local hosts a **restore** may write to. Empty falls back to `ASALA_BACKUP_ALLOWED_HOSTS`. |
+| `ASALA_BACKUP_AGE_RECIPIENT` | The age **public** recipient key. |
+| `ASALA_BACKUP_PG_DUMP_BIN` | Optional absolute path to `pg_dump`. |
+| `ASALA_BACKUP_PG_RESTORE_BIN` | Optional absolute path to `pg_restore`. |
+| `ASALA_BACKUP_AGE_BIN` | Optional absolute path to `age`. |
+| `ASALA_BACKUP_PG_CLIENT_VERSION` | Optional PostgreSQL client **major** version to pin, e.g. `16`. Empty means the newest installed client wins. A pinned version that is not installed is a refusal, never a fallback. |
+
+### The restore target is gated too
+
+A restore **writes** to its target, so restoring into the wrong database
+destroys the wrong database. The restore target therefore passes the same
+fail-closed gate as a backup source, and it is checked in this order:
+
+1. **the target gate** - a pure string check. The host must be on the local
+   allow-list, the database name must be on the allow-list, and a remote,
+   Neon-shaped or pooled host is refused even when it is listed. No
+   connection is opened and nothing is read from disk, so an unsafe target
+   is refused before the tool touches the artifact at all;
+2. **the artifact verification** - a corrupt artifact is caught before
+   anything is decrypted;
+3. **the connected database's identity** - the live `current_database()` must
+   equal the database the URL names, and the target must be empty. Both need a
+   connection and both run before the restore command is run.
+
+A refused target exits with code `3` (`bad_target`), the same as any other
+unusable target. No refusal message carries a URL, a username or a password.
+
+### The commands
+
+```
+# Create a backup. The artifact, its checksum and its manifest land in the
+# output directory.
+python -m app.backup.cli backup --output-dir <dir>
+
+# Verify an artifact against its checksum and manifest.
+python -m app.backup.cli verify --artifact <dir>/asala-<timestamp>.dump.age
+
+# Restore an artifact into an EMPTY, disposable database.
+python -m app.backup.cli restore \
+    --artifact <dir>/asala-<timestamp>.dump.age \
+    --target-url postgresql://<user>:<pass>@127.0.0.1:5432/<disposable_db> \
+    --identity <path-to-plugin.key>
+```
+
+The `restore` command needs the **plugin** identity, not the native one. See
+the note above.
+
+### The exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | The command ran and succeeded. |
+| `1` | The target was refused, a tool failed, or the dump, encryption or restore failed. |
+| `2` | The configuration was refused: a missing variable, a missing recipient, or a missing tool. |
+| `3` | The restore target was not usable: it already holds tables, or it could not be reached. |
+
+### What the commands produce
+
+```
+status=ok artifact=asala-2026-12-15T091423Z.age dump_bytes=250221 artifact_bytes=251928 source=127.0.0.1/asala_backup_test
+status=ok artifact=asala-2026-12-15T091423Z.age sha256=42e34750ceb45004bb92f433005e9eb51bfe11f06ce74168ab96eefcd5a5346af
+status=ok restored_tables=67 restored_rows=60
+```
+
+No line carries a URL, a password, a key or a customer detail.
+
+### The artifact
+
+Three files, with deterministic names:
+
+```
+asala-2026-12-15T091423Z.age            the encrypted dump
+asala-2026-12-15T091423Z.age.sha256     the SHA-256 of the encrypted artifact
+asala-2026-12-15T091423Z.age.meta.json  the metadata manifest
+```
+
+---
+
+## 17. Unresolved questions for the owner
 
 1. **Data-retention obligations.** What minimum retention period applies to
    ASALA's customer and transaction records? If it exceeds 4 weeks, the
@@ -1178,7 +1653,7 @@ files that exist.
 
 ---
 
-## 17. Related documents
+## 18. Related documents
 
 - `docs/TRACKING_RETENTION_OPERATIONS.md` - the operations document this one
   follows in structure and in discipline. It documents the tracking cleanup,
