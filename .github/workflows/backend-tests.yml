@@ -17,7 +17,14 @@ jobs:
         image: postgres:16
         env:
           POSTGRES_USER: asala_ci
-          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_PASSWORD: asala_ci_password
+          # The server REQUIRES a password. With `trust` the client is
+          # authenticated without one, so the `.pgpass` credential path -
+          # the whole point of the R-12 fix - would never be exercised here:
+          # the live backup tests would skip and the suite would be green
+          # without proving that a passwordless connection URL can
+          # authenticate from the credential file.
+          POSTGRES_HOST_AUTH_METHOD: scram-sha-256
           POSTGRES_DB: asala_ci
         ports:
           - 5432:5432
@@ -28,8 +35,8 @@ jobs:
           --health-retries 12
 
     env:
-      ASALA_MIGRATION_DATABASE_URL: postgresql://asala_ci@localhost:5432/asala_ci
-      ASALA_TEST_DATABASE_URL: postgresql://asala_ci@localhost:5432/asala_ci
+      ASALA_MIGRATION_DATABASE_URL: postgresql://asala_ci:asala_ci_password@localhost:5432/asala_ci
+      ASALA_TEST_DATABASE_URL: postgresql://asala_ci:asala_ci_password@localhost:5432/asala_ci
       # The migration safety gate (backend/migrations/guard.py): the exact
       # database a migration may touch. The CI database is local and
       # disposable, so it needs no authorization.

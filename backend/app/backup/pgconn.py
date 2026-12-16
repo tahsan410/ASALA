@@ -197,20 +197,50 @@ def _libpq_port(parsed) -> str:
     return "5432"
 
 
-def _libpq_url(parsed) -> str:
-    """The connection string as libpq expects it, without a password.
+#: The driver names this module understands.
+#:
+#: `pg_dump` and `pg_restore` are libpq programs. They speak the PostgreSQL
+#: wire protocol and nothing else, so a URL for any other database cannot be
+#: handed to them.
+_SUPPORTED_DRIVERS = ("postgresql", "postgres")
 
-    The SQLAlchemy driver prefix (`postgresql+psycopg://`) is stripped,
-    because `pg_dump` and `pg_restore` are libpq programs and do not
-    understand it.
+
+def _libpq_url(parsed) -> str:
+    """The connection string as libpq expects it, **without a password**.
+
+    The URL is rebuilt from its parts rather than rendered from the parsed
+    URL, because rendering cannot express "no password at all": SQLAlchemy's
+    `render_as_string(hide_password=True)` **replaces** the password with the
+    three-character mask `***`. The result is `postgres:***@host`, and libpq
+    reads that as the user `postgres` with the password `***` - so the
+    command authenticates with the literal mask and fails, even though the
+    correct password is sitting in the credential file.
+
+    A genuinely passwordless URL is built instead: the username, host, port,
+    database and query parameters are carried over unchanged, and the
+    password component is simply **absent**, so the userinfo is `user@host`
+    with no delimiter and libpq falls back to the credential file.
+
+    The SQLAlchemy driver prefix (`postgresql+psycopg://`) is dropped, because
+    `pg_dump` and `pg_restore` are libpq programs and do not understand it.
     """
-    rendered = parsed.render_as_string(hide_password=True)
-    for prefix in ("postgresql+psycopg://", "postgres+psycopg://"):
-        if rendered.startswith(prefix):
-            return "postgresql://" + rendered[len(prefix) :]
-    if rendered.startswith("postgres://"):
-        return "postgresql://" + rendered[len("postgres://") :]
-    return rendered
+    from sqlalchemy.engine.url import URL
+
+    if parsed.drivername.split("+", 1)[0] not in _SUPPORTED_DRIVERS:
+        raise ConnectionPlanError(
+            "Refused: the connection URL names a database that pg_dump cannot "
+            "read. Only a PostgreSQL URL is supported."
+        )
+
+    passwordless = URL.create(
+        drivername="postgresql",
+        username=parsed.username,
+        host=parsed.host,
+        port=parsed.port,
+        database=parsed.database,
+        query=dict(parsed.query),
+    )
+    return passwordless.render_as_string(hide_password=False)
 
 
 @contextmanager
@@ -237,6 +267,19 @@ def connection_arguments(*, url: str, workdir: Path) -> Iterator[ConnectionPlan]
         ) from exc
 
     password = parsed.password
+    if password is not None and password == "":
+        # The URL carries a password delimiter but no password: `user:@host`.
+        # That is ambiguous - it may be a password that was emptied by
+        # accident, or a deliberate "no password" that only looks like one.
+        # Neither reading can be turned into a safe command line, because a
+        # URL that names a password but does not supply one leaves libpq to
+        # prompt for it. The URL is refused rather than guessed at.
+        raise ConnectionPlanError(
+            "Refused: the connection URL names a password but does not supply "
+            "one. The password cannot be kept out of the command line when it "
+            "is missing, so the connection is refused."
+        )
+
     if not password:
         # No secret to move. The URL is already safe to pass on the command
         # line, and no file is created.

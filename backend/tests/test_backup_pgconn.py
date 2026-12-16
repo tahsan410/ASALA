@@ -636,9 +636,9 @@ def test_the_merged_environment_does_not_mutate_the_real_one():
 #
 # The contract is stated in full, not by implication:
 #
-# * the `dbname` is the URL with the SQLAlchemy driver prefix stripped and
-#   the password replaced by SQLAlchemy's `hide_password` mask, which is
-#   three `*` characters - the username is kept, because libpq needs it,
+# * the dbname is the URL with the SQLAlchemy driver prefix stripped and
+#   the password **absent** - not masked. The username is kept, because
+#   libpq needs it, the userinfo carries no password delimiter at all,
 #   and the string that reaches the command line NEVER carries the secret;
 # * the password lives ONLY in the credential file, which is created inside
 #   the caller's private work directory and removed on every exit path;
@@ -658,7 +658,7 @@ def test_the_dbname_is_exactly_the_passwordless_url(workdir):
         url=f"postgresql://asala_user:{SECRET}@127.0.0.1:5432/asala_backup",
         workdir=workdir,
     ) as plan:
-        assert plan.dbname == "postgresql://asala_user:***@127.0.0.1:5432/asala_backup"
+        assert plan.dbname == "postgresql://asala_user@127.0.0.1:5432/asala_backup"
 
 
 def test_the_dbname_strips_the_sqlalchemy_driver_prefix(workdir):
@@ -671,7 +671,7 @@ def test_the_dbname_strips_the_sqlalchemy_driver_prefix(workdir):
         with connection_arguments(url=url, workdir=workdir) as plan:
             assert plan.dbname.startswith("postgresql://")
             assert "psycopg" not in plan.dbname
-            assert plan.dbname == "postgresql://asala_user:***@127.0.0.1:5432/asala_backup"
+            assert plan.dbname == "postgresql://asala_user@127.0.0.1:5432/asala_backup"
 
 
 def test_a_passwordless_url_produces_a_dbname_with_no_mask(workdir):
@@ -786,3 +786,156 @@ def test_no_message_carries_the_password(workdir):
             pass
 
     assert SECRET not in str(info.value)
+
+
+# ---- R-12: the URL that reaches the command line is genuinely passwordless --------
+#
+# The defect this section pins: the command-line connection string used to
+# carry SQLAlchemy's password mask, so its userinfo was `user:***`. libpq
+# reads that as the user `user` with the password `***` - so `pg_dump`
+# authenticated with the literal mask and failed, even though the correct
+# password was in the credential file.
+#
+# The fix rebuilds the URL from its parts, with the password component
+# absent, so the userinfo is `user@host` with no delimiter at all.
+
+
+#: The mask that the defect put on the command line.
+STARS = "***"
+
+
+def _userinfo(dbname: str) -> str:
+    """The userinfo of a libpq URL - the part between `//` and `@`."""
+    marker = "//"
+    start = dbname.index(marker) + len(marker)
+    end = dbname.index("@", start)
+    return dbname[start:end]
+
+
+def test_the_userinfo_carries_no_password_delimiter(workdir):
+    """The userinfo is the username and nothing else.
+
+    A `:` in the userinfo is what tells libpq that a password follows. One
+    here means the command line carries a password - the real one or a
+    mask - and either way it must not be there.
+    """
+    url = f"postgresql://asala_user:{SECRET}@127.0.0.1:5432/asala_backup"
+
+    with connection_arguments(url=url, workdir=workdir) as plan:
+        userinfo = _userinfo(plan.dbname)
+
+    assert userinfo == "asala_user"
+    assert ":" not in userinfo
+
+
+def test_the_url_carries_no_password_mask(workdir):
+    """The mask must not be in the command line either.
+
+    The mask is not a secret, but it is a password as far as libpq is
+    concerned, and it is what made the connection fail.
+    """
+    url = f"postgresql://asala_user:{SECRET}@127.0.0.1:5432/asala_backup"
+
+    with connection_arguments(url=url, workdir=workdir) as plan:
+        assert STARS not in plan.dbname
+        assert SECRET not in plan.dbname
+
+
+def test_the_url_carries_no_password_at_all(workdir):
+    """Neither the real password nor any stand-in for it is present."""
+    url = f"postgresql://asala_user:{SECRET}@127.0.0.1:5432/asala_backup"
+
+    with connection_arguments(url=url, workdir=workdir) as plan:
+        dbname = plan.dbname
+
+    assert SECRET not in dbname
+    assert STARS not in dbname
+    # The password must not be hiding anywhere else in the URL either.
+    assert ":" not in _userinfo(dbname)
+
+
+def test_the_username_host_port_database_and_query_survive(workdir):
+    """Everything the connection needs except the password is carried over."""
+    url = (
+        f"postgresql://asala_user:{SECRET}@127.0.0.1:5432/asala_backup"
+        "?sslmode=require&connect_timeout=10"
+    )
+
+    with connection_arguments(url=url, workdir=workdir) as plan:
+        dbname = plan.dbname
+
+    assert dbname.startswith("postgresql://")
+    assert "asala_user" in dbname
+    assert "127.0.0.1" in dbname
+    assert "5432" in dbname
+    assert "asala_backup" in dbname
+    assert "sslmode=require" in dbname
+    assert "connect_timeout=10" in dbname
+
+
+def test_the_credential_file_holds_the_correct_escaped_credentials(workdir):
+    """The `.pgpass` file is where the password lives, and it is escaped."""
+    url = f"postgresql://asala_user:{SECRET}@127.0.0.1:5432/asala_backup"
+
+    with connection_arguments(url=url, workdir=workdir) as plan:
+        content = plan.passfile_path.read_text(encoding="utf-8")
+
+    fields = _split_passfile_fields(content.strip())
+    assert len(fields) == 5
+    assert _unescape(fields[0]) == "127.0.0.1"
+    assert _unescape(fields[1]) == "5432"
+    assert _unescape(fields[2]) == "asala_backup"
+    assert _unescape(fields[3]) == "asala_user"
+    # The password is escaped on the way in and comes back out unchanged.
+    assert _unescape(fields[4]) == SECRET
+
+
+def test_the_password_is_only_in_the_credential_file(workdir):
+    """The file is the one place the secret appears."""
+    url = f"postgresql://asala_user:{SECRET}@127.0.0.1:5432/asala_backup"
+
+    with connection_arguments(url=url, workdir=workdir) as plan:
+        content = plan.passfile_path.read_text(encoding="utf-8")
+        assert SECRET in content
+        assert SECRET not in plan.dbname
+        assert SECRET not in "".join(plan.env.values())
+
+
+def test_an_empty_password_in_the_url_is_refused(workdir):
+    """`user:@host` names a password but supplies none.
+
+    That is ambiguous: it may be a password lost in transit, or a deliberate
+    "no password" that only looks like one. Either way the URL cannot be
+    turned into a safe command line, so it is refused rather than guessed.
+    """
+    url = "postgresql://asala_user:@127.0.0.1:5432/asala_backup"
+
+    with pytest.raises(ConnectionPlanError):
+        with connection_arguments(url=url, workdir=workdir):
+            pass
+
+
+def test_a_url_for_another_database_is_refused(workdir):
+    """`pg_dump` is a libpq program; another database cannot be dumped."""
+    url = f"mysql://asala_user:{SECRET}@127.0.0.1:3306/asala_backup"
+
+    with pytest.raises(ConnectionPlanError):
+        with connection_arguments(url=url, workdir=workdir):
+            pass
+
+
+def test_a_refusal_message_carries_no_secret(workdir):
+    """No refusal message may leak the password or the mask.
+
+    The URL that is refused is the ambiguous one - it names a password and
+    does not supply one - so the password is in the URL that produced the
+    message.
+    """
+    url = "postgresql://asala_user:@127.0.0.1:5432/asala_backup"
+
+    with pytest.raises(ConnectionPlanError) as info:
+        with connection_arguments(url=url, workdir=workdir):
+            pass
+
+    assert SECRET not in str(info.value)
+    assert STARS not in str(info.value)
