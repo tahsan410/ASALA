@@ -33,6 +33,7 @@ from app.backup.crypto import (
     is_plugin_identity_file,
     prepared_identity,
 )
+from conftest import fake_native_pq_identity_line, fake_plugin_pq_identity_line
 from app.backup.securetemp import (
     DIRECTORY_MODE,
     FILE_MODE,
@@ -324,7 +325,7 @@ def _age_executable() -> str:
 def test_a_plugin_identity_is_used_unchanged(tmp_path):
     """A plugin identity needs no conversion, so nothing is created."""
     identity = tmp_path / "identity.txt"
-    identity.write_text("AGE-PLUGIN-PQ-1TESTONLYNOTAREALKEY\n", encoding="utf-8")
+    identity.write_text(fake_plugin_pq_identity_line(), encoding="utf-8")
     assert is_plugin_identity_file(identity)
 
     with prepared_identity(identity, age_executable=_age_executable()) as prepared:
@@ -338,7 +339,7 @@ def test_a_plugin_identity_is_used_unchanged(tmp_path):
 def test_a_native_pq_identity_is_converted_into_a_private_location(tmp_path):
     """The converted identity is private and lives in a private directory."""
     identity = tmp_path / "identity.txt"
-    identity.write_text("AGE-SECRET-KEY-PQ-TESTONLYNOTAREALKEY\n", encoding="utf-8")
+    identity.write_text(fake_native_pq_identity_line(), encoding="utf-8")
     assert is_native_pq_identity_file(identity)
 
     before = set(_identity_files())
@@ -370,7 +371,7 @@ def test_a_native_pq_identity_is_converted_into_a_private_location(tmp_path):
 def test_the_converted_identity_is_removed_after_a_successful_conversion(tmp_path, monkeypatch):
     """A successful conversion leaves nothing behind."""
     identity = tmp_path / "identity.txt"
-    identity.write_text("AGE-SECRET-KEY-PQ-TESTONLYNOTAREALKEY\n", encoding="utf-8")
+    identity.write_text(fake_native_pq_identity_line(), encoding="utf-8")
 
     before = set(_identity_files())
     workdirs_before = set(_work_dirs("asala-age-identity-"))
@@ -405,7 +406,7 @@ def test_the_converted_identity_is_removed_when_the_caller_raises(tmp_path, monk
     `finally` left the private key on disk forever.
     """
     identity = tmp_path / "identity.txt"
-    identity.write_text("AGE-SECRET-KEY-PQ-TESTONLYNOTAREALKEY\n", encoding="utf-8")
+    identity.write_text(fake_native_pq_identity_line(), encoding="utf-8")
 
     before = set(_identity_files())
 
@@ -433,7 +434,7 @@ def test_the_converted_identity_is_removed_when_the_caller_raises(tmp_path, monk
 def test_a_failed_conversion_leaves_nothing_behind(tmp_path, monkeypatch):
     """A conversion that fails leaves nothing behind."""
     identity = tmp_path / "identity.txt"
-    identity.write_text("AGE-SECRET-KEY-PQ-TESTONLYNOTAREALKEY\n", encoding="utf-8")
+    identity.write_text(fake_native_pq_identity_line(), encoding="utf-8")
 
     before = set(_identity_files())
     workdirs_before = set(_work_dirs("asala-age-identity-"))
@@ -456,7 +457,7 @@ def test_a_failed_conversion_leaves_nothing_behind(tmp_path, monkeypatch):
 def test_a_conversion_that_writes_nothing_is_refused(tmp_path, monkeypatch):
     """A conversion that produced no file is refused, and cleans up."""
     identity = tmp_path / "identity.txt"
-    identity.write_text("AGE-SECRET-KEY-PQ-TESTONLYNOTAREALKEY\n", encoding="utf-8")
+    identity.write_text(fake_native_pq_identity_line(), encoding="utf-8")
 
     before = set(_identity_files())
 
@@ -495,7 +496,7 @@ def test_the_private_key_is_never_written_to_a_shared_location(tmp_path, monkeyp
     lives inside a private subdirectory.
     """
     identity = tmp_path / "identity.txt"
-    identity.write_text("AGE-SECRET-KEY-PQ-TESTONLYNOTAREALKEY\n", encoding="utf-8")
+    identity.write_text(fake_native_pq_identity_line(), encoding="utf-8")
 
     from app.backup import crypto as crypto_module
 
@@ -553,7 +554,7 @@ def test_the_decrypt_temporary_file_is_private(tmp_path, monkeypatch):
     """The temporary file age decrypts into is private."""
     age = _age_executable()
     identity = tmp_path / "identity.txt"
-    identity.write_text("AGE-PLUGIN-PQ-1TESTONLYNOTAREALKEY\n", encoding="utf-8")
+    identity.write_text(fake_plugin_pq_identity_line(), encoding="utf-8")
 
     observed: list[Path] = []
     real_run = None

@@ -23,6 +23,7 @@ from app.backup.cli import (
     EXIT_OK,
     main,
 )
+from conftest import fake_plugin_identity_line
 
 pytestmark = pytest.mark.pg
 
@@ -140,7 +141,7 @@ def test_restore_into_a_missing_database_is_a_target_error(configured, tmp_path,
     """
     identity = tmp_path / "identity.txt"
     identity.write_text(
-        "AGE-SECRET-KEY-1TESTONLYNOTAREALKEY0000000000000000000000000000\n",
+        fake_plugin_identity_line(),
         encoding="utf-8",
     )
 
@@ -197,7 +198,7 @@ def _restore_args(tmp_path, artifact_name: str, target: str) -> list[str]:
     """The argument list for a restore command against a target."""
     identity = tmp_path / "identity.txt"
     identity.write_text(
-        "AGE-SECRET-KEY-1TESTONLYNOTAREALKEY0000000000000000000000000000\n",
+        fake_plugin_identity_line(),
         encoding="utf-8",
     )
     artifact = tmp_path / artifact_name

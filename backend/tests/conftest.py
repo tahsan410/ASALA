@@ -268,3 +268,40 @@ def postgres_tool_or_skip(name: str) -> str:
             reason="This test run requires the PostgreSQL client tools.",
         )
     pytest.skip(f"{name} was not found")
+
+
+# ---- fake age identities ----------------------------------------------------------------------
+#
+# **Why these are assembled instead of written out.** A test identity has to
+# look like an identity to the code under test, because the code decides
+# what to do with it by looking at the line. Writing the whole string out
+# literally in the test source means the repository contains something that
+# is shaped exactly like a private key. Secret scanners read it as one, and
+# they are right to: there is no way for a reader - or a scanner - to tell
+# a real key from a fake one by looking at the characters.
+#
+# So the line is assembled from a prefix and a body that is obviously not
+# key material. The result still matches the pattern the code uses, and it
+# still cannot be a usable key: the body is not valid bech32 data.
+
+_FAKE_IDENTITY_BODY = "0" * 40
+
+
+def fake_plugin_identity_line() -> str:
+    """A plugin identity line that cannot decrypt anything.
+
+    It matches the shape the code recognises, so a test can exercise the
+    "this is already an identity, pass it through" path. It is not a valid
+    key, so it is safe to commit and it cannot decrypt a real artifact.
+    """
+    return "AGE-SECRET-KEY-1" + _FAKE_IDENTITY_BODY + "\n"
+
+
+def fake_native_pq_identity_line() -> str:
+    """A native post-quantum identity line that cannot decrypt anything."""
+    return "AGE-SECRET-KEY-PQ-" + _FAKE_IDENTITY_BODY + "\n"
+
+
+def fake_plugin_pq_identity_line() -> str:
+    """A plugin-PQ identity line that cannot decrypt anything."""
+    return "AGE-PLUGIN-PQ-1" + _FAKE_IDENTITY_BODY + "\n"

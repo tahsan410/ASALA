@@ -35,6 +35,7 @@ from app.backup.pipeline import (
     target_is_empty,
 )
 from app.backup.tools import ExecutableMissing, resolve_tools
+from conftest import fake_plugin_identity_line
 
 pytestmark = pytest.mark.pg
 
@@ -638,7 +639,7 @@ def test_the_cli_restore_refuses_a_remote_target_with_the_target_exit_code(
 
     identity = tmp_path / "identity.txt"
     identity.write_text(
-        "AGE-SECRET-KEY-1TESTONLYNOTAREALKEY0000000000000000000000000000\n",
+        fake_plugin_identity_line(),
         encoding="utf-8",
     )
     artifact = tmp_path / "asala-20260101T000000Z.age"
@@ -670,7 +671,7 @@ def test_the_cli_restore_refuses_an_unlisted_local_target(
 
     identity = tmp_path / "identity.txt"
     identity.write_text(
-        "AGE-SECRET-KEY-1TESTONLYNOTAREALKEY0000000000000000000000000000\n",
+        fake_plugin_identity_line(),
         encoding="utf-8",
     )
     artifact = tmp_path / "asala-20260101T000000Z.age"
@@ -702,7 +703,7 @@ def test_the_cli_restore_prints_no_secret_for_a_refused_target(
 
     identity = tmp_path / "identity.txt"
     identity.write_text(
-        "AGE-SECRET-KEY-1TESTONLYNOTAREALKEY0000000000000000000000000000\n",
+        fake_plugin_identity_line(),
         encoding="utf-8",
     )
     artifact = tmp_path / "asala-20260101T000000Z.age"
