@@ -66,8 +66,14 @@ def database_url():
             "Use a local database."
         )
     if not url.password:
-        pytest.fail(
-            "The test database URL must carry a password, or there is nothing to test."
+        # No password means no credential file, and the credential file is
+        # what this file exists to exercise. CI runs PostgreSQL with
+        # `POSTGRES_HOST_AUTH_METHOD=trust`, so its URL carries no password
+        # and there is nothing to test here. That is a skip, not a failure:
+        # the behaviour under test is simply not present in that setup.
+        pytest.skip(
+            "The test database URL carries no password, so there is no "
+            "credential file to exercise."
         )
     return raw.strip()
 
@@ -120,6 +126,26 @@ def _argv(pg_dump_bin, plan, output: Path) -> list[str]:
     ]
 
 
+def _child_environment(plan) -> dict[str, str]:
+    """The environment for the client, with every competing source removed.
+
+    libpq looks for a password in more than one place, in this order: the
+    `PGPASSWORD` environment variable, then the file named by `PGPASSFILE`,
+    then the connection string itself. An ambient `PGPASSWORD` would
+    therefore supply the credential **instead of** the credential file, and
+    the test would pass without the file ever being consulted - which is
+    the opposite of what it is meant to prove.
+
+    So the competing sources are removed here, and only `PGPASSFILE` is
+    left. This is also what makes the "without the credential file" test
+    meaningful: with no other source, removing the file removes the
+    password.
+    """
+    env = merged_environment(extra=plan.env)
+    env.pop("PGPASSWORD", None)
+    return env
+
+
 def _run(pg_dump_bin, plan, output: Path) -> subprocess.CompletedProcess:
     """Run `pg_dump` the way the backup pipeline runs it."""
     return subprocess.run(
@@ -127,8 +153,61 @@ def _run(pg_dump_bin, plan, output: Path) -> subprocess.CompletedProcess:
         capture_output=True,
         text=True,
         check=False,
-        env=merged_environment(extra=plan.env),
+        env=_child_environment(plan),
+        # A timeout, so a client that decides to prompt for a password
+        # fails the test instead of hanging the suite.
+        timeout=60,
     )
+
+
+def test_the_connection_fails_without_the_credential_file(
+    database_url, workdir, pg_dump
+):
+    """The credential file is genuinely the source of the credential.
+
+    This is the sharpest of these tests. The child's environment carries no
+    `PGPASSWORD` and the URL carries no password, so the credential file is
+    the only place a password can come from. Remove it and there is nothing
+    left to authenticate with, so the connection must fail.
+
+    It is also the exact regression. With the defect, the URL carried the
+    mask `***` as the password, so the client always had *a* password and
+    this test would have passed even though the credential file was never
+    consulted - the mask was doing the work. The password is absent from
+    the URL, so nothing else can supply it.
+    """
+    output = workdir / "dump.sql"
+
+    with connection_arguments(url=database_url, workdir=workdir) as plan:
+        # The credential file is the only source of the password, and it is
+        # gone for the length of this command.
+        plan.passfile_path.unlink()
+        assert not plan.passfile_path.exists()
+
+        # `--no-password` makes libpq fail instead of prompting. Without it
+        # the client opens a console prompt for the missing password, and
+        # the test would hang rather than fail.
+        result = subprocess.run(
+            [
+                pg_dump,
+                "--no-password",
+                "--dbname",
+                plan.dbname,
+                "--file",
+                str(output),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=_child_environment(plan),
+            timeout=60,
+        )
+
+    assert result.returncode != 0, (
+        "pg_dump connected without the credential file, so the password "
+        "did not come from there"
+    )
+    assert "no password supplied" in result.stderr.lower()
 
 
 def test_pg_dump_authenticates_with_the_credential_file(
@@ -166,7 +245,7 @@ def test_the_argument_vector_carries_no_password(
             capture_output=True,
             text=True,
             check=False,
-            env=merged_environment(extra=plan.env),
+            env=_child_environment(plan),
         )
 
     assert result.returncode == 0, result.stderr
