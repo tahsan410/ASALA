@@ -114,15 +114,42 @@ def _winget_age_candidates() -> list[str]:
     return [str(candidate) for candidate in candidates]
 
 
+def _age_has_the_pq_plugin(directory: Path) -> bool:
+    """True when `age-plugin-pq` sits next to the `age` in `directory`.
+
+    The plugin is needed to use a native post-quantum identity, so an `age`
+    whose directory does not contain it is not usable for the backup tests.
+    """
+    return any(
+        (directory / name).is_file()
+        for name in ("age-plugin-pq.exe", "age-plugin-pq")
+    )
+
+
 def find_age() -> str | None:
     """The `age` executable, or `None` when it cannot be found.
 
-    The PATH is searched first, then the known WinGet location.
+    **Why the real install is preferred over the PATH.** On Windows the
+    WinGet package puts a *shim* for `age` on the PATH, but the shim
+    directory does not contain `age-plugin-pq`. The plugin only exists in
+    the real package directory. An `age` that is found on the PATH but has
+    no plugin beside it therefore cannot use a native post-quantum
+    identity, and the tests that need one fail with a message that looks
+    like a product bug.
+
+    So an `age` that has the plugin beside it is preferred. The PATH is
+    still used when nothing better is found, because on Linux and in CI
+    the binaries and the plugin are installed side by side and the PATH
+    copy is the right one.
     """
+    candidates = _winget_age_candidates()
+    for candidate in candidates:
+        if _age_has_the_pq_plugin(Path(candidate).parent):
+            return candidate
+
     found = shutil.which("age")
     if found:
         return found
-    candidates = _winget_age_candidates()
     return candidates[0] if candidates else None
 
 

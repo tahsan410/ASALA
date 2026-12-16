@@ -232,6 +232,8 @@ All four failed with `AgeError: 'age-plugin-pq' was not found next to the age ex
 
 **It is nonetheless a real robustness gap worth fixing separately.** The CI jobs install `age` from the upstream zip, where `age-plugin-pq.exe` sits beside `age.exe`, so CI is unaffected. But a developer machine where a shim directory shadows the real install will see four failures that look like a product bug. The fix belongs in `find_age()` — it should prefer the real package directory over the shim, or `_plugin_path()` should search the package directory when the resolved path is a shim.
 
+**This gap was later closed.** `tests/conftest.py:find_age()` now prefers an `age` that has `age-plugin-pq` beside it, and falls back to the PATH when nothing better is found. See *The local `age` shim problem, closed* at the end of this report.
+
 ### The `age-plugin-pq` question, settled
 
 The CI jobs install `age` and `age-keygen` from the upstream v1.4.0 tarball. At the time of this investigation they did **not** install `age-plugin-pq`; that gap has since been closed (see *What the first CI run actually found* below), and the effect of the omission on required tests is recorded here as it was measured. Because `age-keygen` v1.4.0 generates a **post-quantum** keypair, it was worth checking whether that omission makes required CI tests skip or fail.
@@ -402,6 +404,75 @@ passed=327 skipped=40 floor_ok=True
 ```
 
 The eleven suite files are enumerated, every one of them is collected, and the pass-count floor of 250 is satisfied with room to spare.
+
+### The fourth CI run: the pinned client was installed where the lookup did not look
+
+With the glob fixed, the Windows job got as far as running the suites and then reported six failures, all of the same shape:
+
+```
+FAILED tests/test_backup_cli_pg.py::test_backup_against_a_remote_host_fails - assert 2 == 1
+FAILED tests/test_backup_restore_guard_pg.py::test_the_cli_restore_refuses_a_remote_target_with_the_target_exit_code - assert 2 == 3
+status=refused reason=missing_tool
+ERROR asala.backup:cli.py:219 ... Refused: 'pg_dump' was not found in the pinned version.
+```
+
+The tests expected a *target* refusal — exit code 3 for a refused restore target, exit code 1 for a refused backup — and got exit code 2, which is the **missing tool** refusal. The CLI could not find the pinned PostgreSQL client at all.
+
+**The reason is a layout the discovery did not know about.** The Windows job installs the pinned client with Chocolatey:
+
+```
+choco install psql16 --version="16.16.4"
+```
+
+and the Chocolatey package installs to:
+
+```
+C:\ProgramData\chocolatey\lib\psql16\tools\pg_dump.exe
+```
+
+That is **not** the EnterpriseDB installer layout the discovery understood, which is `<ProgramFiles>\PostgreSQL\<version>\bin\pg_dump.exe`. The Chocolatey package's own install script extracts the archive to its `tools` directory and then **flattens** the client executables out of the archive's `pgsql\bin` folder into `tools`:
+
+```powershell
+$binDir = Join-Path $extractedDir 'bin'
+Get-ChildItem -LiteralPath $binDir -File | Where-Object { ... } |
+    ForEach-Object { Move-Item -LiteralPath $_.FullName -Destination $toolsDir -Force }
+```
+
+So in the Chocolatey layout there is **no version directory anywhere near the binaries**. The only thing that identifies the major version is the **package directory name**, `psql16`.
+
+The discovery therefore searched for a `16` directory under `Program Files\PostgreSQL`, found nothing, and — correctly, given the pin — refused rather than silently running a different client. The refusal was the right behaviour; the *lookup* was incomplete.
+
+**The fix** adds the Chocolatey layout to the Windows discovery:
+
+- `<ProgramData>\chocolatey\lib\psql<major>\tools` is searched, with the major version read from the **package directory name**.
+- The version label of a discovered executable is derived from whichever layout it came from, so the newest-wins comparison still works when both layouts are present.
+- The search is version-aware: a `psql16` package does not satisfy a pin of 18.
+
+Three regression tests were added: the Chocolatey layout is found and pinned, a Chocolatey client of the wrong major version does not satisfy a pin, and both layouts are searched at the same time.
+
+This is worth stating plainly: **the pin-bypass fix from the previous section is what made this visible.** Before that fix the CLI would have fallen back to the PATH and run the Chocolatey client anyway — which happened to be the right binary, but for the wrong reason and with the pin doing nothing. The refusal exposed the incomplete lookup, which is now fixed properly.
+
+### The local `age` shim problem, closed
+
+The local machine also failed four tests in `test_backup_secure_temp.py`. These failures were **confirmed to exist at `HEAD` before any of the changes in this section**, by stashing the work and running the file against the previous commit:
+
+```
+4 failed, 10 passed, 4 skipped
+```
+
+They are the WinGet shim problem described earlier in this report: `shutil.which("age")` returns the **shim** at `...\WinGet\Links\age.EXE`, and that directory contains `age`, `age-keygen`, `age-inspect` and `age-plugin-batchpass` — but **not** `age-plugin-pq`. The plugin exists only in the real package directory, `...\WinGet\Packages\FiloSottile.age_...\age\age-plugin-pq.exe`.
+
+`tests/conftest.py` now prefers an `age` that has the plugin beside it:
+
+```python
+def _age_has_the_pq_plugin(directory: Path) -> bool:
+    return any((directory / name).is_file()
+               for name in ("age-plugin-pq.exe", "age-plugin-pq"))
+```
+
+The PATH is still used when nothing better is found, because on Linux and in CI the binaries and the plugin are installed side by side and the PATH copy is the right one.
+
+**After every fix in this report**, the full backend suite passes on the local Windows machine at **`1093 passed, 406 skipped`**, with no failures — up from the `1087` baseline, and including the four `age` tests that were failing at `HEAD` before this work began.
 
 ---
 

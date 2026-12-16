@@ -80,6 +80,21 @@ def fake_installs(tmp_path, monkeypatch):
     return tmp_path
 
 
+def _make_chocolatey_install(root: Path, major: str, tools=("pg_dump", "pg_restore")) -> Path:
+    """Create a fake Chocolatey `psql<major>` client layout.
+
+    The Chocolatey package flattens the client executables out of the
+    archive's `pgsql\\bin` directory into its `tools` directory, so there
+    is no version directory: the package directory name is the only thing
+    that says which major version it is.
+    """
+    tools_dir = root / "chocolatey" / "lib" / f"psql{major}" / "tools"
+    tools_dir.mkdir(parents=True, exist_ok=True)
+    for tool in tools:
+        (tools_dir / f"{tool}.exe").write_text("fake", encoding="utf-8")
+    return tools_dir
+
+
 @pytest.fixture
 def fake_age(tmp_path):
     """A fake `age` executable, so `resolve_tools` can resolve all three."""
@@ -324,6 +339,76 @@ def test_a_pin_is_not_bypassed_by_a_client_found_on_the_path(
         resolve_tools(age_bin=fake_age, pg_client_version="16")
 
     assert "pg_dump" in str(info.value)
+
+
+# ---- the Chocolatey client layout --------------------------------------------------------------------
+
+
+def test_a_chocolatey_client_is_found_by_its_package_version(
+    tmp_path, monkeypatch
+):
+    """The Chocolatey `psql<major>` layout is discovered and pinned correctly.
+
+    The Chocolatey package flattens the client executables out of the
+    archive's `pgsql\\bin` directory into its `tools` directory, so there
+    is no version directory next to the binaries. The package directory
+    name is the only thing that identifies the major version.
+
+    This is the layout the Windows CI job actually produces, because it
+    installs the pinned client with Chocolatey.
+    """
+    monkeypatch.setenv("ProgramFiles", str(tmp_path / "no-program-files"))
+    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path / "no-x86"))
+    monkeypatch.setenv("ProgramData", str(tmp_path))
+    monkeypatch.setattr(tools_module, "_running_on_windows", lambda: True)
+
+    tools_dir = _make_chocolatey_install(tmp_path, "16")
+
+    resolved = find_postgres_tool("pg_dump", version="16")
+
+    assert resolved is not None
+    assert Path(resolved).parent == tools_dir
+    assert Path(resolved).name == "pg_dump.exe"
+
+
+def test_a_chocolatey_client_of_another_version_does_not_satisfy_the_pin(
+    tmp_path, monkeypatch
+):
+    """A Chocolatey client of the wrong major version does not satisfy a pin."""
+    monkeypatch.setenv("ProgramFiles", str(tmp_path / "no-program-files"))
+    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path / "no-x86"))
+    monkeypatch.setenv("ProgramData", str(tmp_path))
+    monkeypatch.setattr(tools_module, "_running_on_windows", lambda: True)
+
+    _make_chocolatey_install(tmp_path, "16")
+
+    assert find_postgres_tool("pg_dump", version="18") is None
+
+
+def test_the_installer_layout_and_the_chocolatey_layout_both_work(
+    tmp_path, monkeypatch
+):
+    """Both Windows client layouts are searched at the same time.
+
+    The pinned client may live in either place, and which one is present
+    depends on how the machine was set up. A discovery that understood
+    only one of them would refuse a client that is present and correct.
+    """
+    monkeypatch.setenv("ProgramFiles", str(tmp_path))
+    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path / "no-x86"))
+    monkeypatch.setenv("ProgramData", str(tmp_path))
+    monkeypatch.setattr(tools_module, "_running_on_windows", lambda: True)
+
+    _make_installs(tmp_path, ["18"])
+    _make_chocolatey_install(tmp_path, "16")
+
+    assert find_postgres_tool("pg_dump", version="16") is not None
+    assert find_postgres_tool("pg_dump", version="18") is not None
+
+    # With no pin, the newest of the two wins.
+    newest = find_postgres_tool("pg_dump")
+    assert newest is not None
+    assert tools_module._client_version_label(Path(newest)) == "18"
 
 
 def test_without_a_pin_a_client_on_the_path_is_still_used(

@@ -274,22 +274,13 @@ def find_postgres_tool(
             return resolved
         return resolved if _posix_client_matches_version(resolved, wanted) else None
 
-    roots = [
-        Path(os.environ.get("ProgramFiles", r"C:\Program Files")),
-        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")),
-    ]
-
     found: list[Path] = []
-    for root in roots:
-        postgres_dir = root / "PostgreSQL"
-        if not postgres_dir.is_dir():
+    for version_dir, bin_dir in _windows_client_locations():
+        if wanted is not None and not _version_dir_matches(version_dir, wanted):
             continue
-        for version_dir in postgres_dir.iterdir():
-            if wanted is not None and not _version_dir_matches(version_dir.name, wanted):
-                continue
-            candidate = version_dir / "bin" / f"{name}.exe"
-            if candidate.is_file():
-                found.append(candidate)
+        candidate = bin_dir / f"{name}.exe"
+        if candidate.is_file():
+            found.append(candidate)
 
     if not found:
         if wanted is not None:
@@ -299,8 +290,70 @@ def find_postgres_tool(
             return None
         return shutil.which(name)
 
-    newest = max(found, key=lambda path: version_key(path.parent.parent.name))
+    newest = max(found, key=lambda path: version_key(_client_version_label(path)))
     return str(newest)
+
+
+def _windows_client_locations() -> list[tuple[str, Path]]:
+    """Every place a versioned Windows PostgreSQL client may be installed.
+
+    Each entry is a `(version label, bin directory)` pair.
+
+    **The Windows installer layout.** The EnterpriseDB installer puts a
+    client in `<ProgramFiles>\\PostgreSQL\\<version>\\bin`, so the version is
+    read from the directory name.
+
+    **The Chocolatey layout.** The `psql<major>` Chocolatey package installs
+    to `<ProgramData>\\chocolatey\\lib\\psql<major>\\tools` and its install
+    script **flattens** the client executables out of the archive's
+    `pgsql\\bin` directory into that `tools` directory. There is therefore
+    no version directory anywhere near the binaries - the only thing that
+    identifies the version is the **package directory name**, `psql16`.
+
+    Both layouts are searched. The Chocolatey one matters in practice: the
+    CI job installs the pinned client with Chocolatey, and a discovery that
+    only understood the installer layout would find nothing there and
+    refuse a client that is present and correct.
+    """
+    locations: list[tuple[str, Path]] = []
+
+    roots = [
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files")),
+        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")),
+    ]
+    for root in roots:
+        postgres_dir = root / "PostgreSQL"
+        if not postgres_dir.is_dir():
+            continue
+        for version_dir in postgres_dir.iterdir():
+            locations.append((version_dir.name, version_dir / "bin"))
+
+    program_data = os.environ.get("ProgramData", r"C:\ProgramData")
+    chocolatey_lib = Path(program_data) / "chocolatey" / "lib"
+    if chocolatey_lib.is_dir():
+        for package_dir in chocolatey_lib.iterdir():
+            # The package is named `psql16`; the version is the digits.
+            label = package_dir.name
+            if not label.lower().startswith("psql"):
+                continue
+            version = label[4:]
+            if not version.isdigit():
+                continue
+            locations.append((version, package_dir / "tools"))
+
+    return locations
+
+
+def _client_version_label(executable: Path) -> str:
+    """The version label of a discovered client executable."""
+    parent = executable.parent
+    # The installer layout: <ProgramFiles>\\PostgreSQL\\<version>\\bin.
+    if parent.parent.name.lower() == "postgresql":
+        return parent.parent.name
+    # The Chocolatey layout: ...\\chocolatey\\lib\\psql<major>\\tools.
+    if parent.name.lower() == "tools":
+        return parent.parent.name[4:]
+    return parent.parent.name
 
 
 def _posix_client_matches_version(executable: str, wanted: tuple[int, ...]) -> bool:
