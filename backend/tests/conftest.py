@@ -305,3 +305,12 @@ def fake_native_pq_identity_line() -> str:
 def fake_plugin_pq_identity_line() -> str:
     """A plugin-PQ identity line that cannot decrypt anything."""
     return "AGE-PLUGIN-PQ-1" + _FAKE_IDENTITY_BODY + "\n"
+
+
+def fake_converted_identity_line() -> str:
+    """What the plugin is faked to write when it converts an identity.
+
+    The conversion is faked in these tests, so this is only a marker for
+    "the plugin ran and produced a file". It is not a key either.
+    """
+    return "AGE-PLUGIN-PQ-1" + _FAKE_IDENTITY_BODY + "CONVERTED\n"

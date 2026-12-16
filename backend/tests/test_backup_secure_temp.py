@@ -33,7 +33,11 @@ from app.backup.crypto import (
     is_plugin_identity_file,
     prepared_identity,
 )
-from conftest import fake_native_pq_identity_line, fake_plugin_pq_identity_line
+from conftest import (
+    fake_converted_identity_line,
+    fake_native_pq_identity_line,
+    fake_plugin_pq_identity_line,
+)
 from app.backup.securetemp import (
     DIRECTORY_MODE,
     FILE_MODE,
@@ -381,14 +385,14 @@ def test_the_converted_identity_is_removed_after_a_successful_conversion(tmp_pat
     def fake_run(cmd, *args, **kwargs):
         # Simulate the plugin writing the converted identity.
         output = Path(cmd[cmd.index("-o") + 1])
-        output.write_text("AGE-PLUGIN-PQ-1CONVERTED\n", encoding="utf-8")
+        output.write_text(fake_converted_identity_line(), encoding="utf-8")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     monkeypatch.setattr(crypto_module, "_run", fake_run)
 
     with prepared_identity(identity, age_executable=_age_executable()) as prepared:
         assert prepared.is_file()
-        assert prepared.read_text(encoding="utf-8").strip() == "AGE-PLUGIN-PQ-1CONVERTED"
+        assert prepared.read_text(encoding="utf-8") == fake_converted_identity_line()
         captured = prepared
 
     # The converted file is gone once the block ends.
@@ -414,7 +418,7 @@ def test_the_converted_identity_is_removed_when_the_caller_raises(tmp_path, monk
 
     def fake_run(cmd, *args, **kwargs):
         output = Path(cmd[cmd.index("-o") + 1])
-        output.write_text("AGE-PLUGIN-PQ-1CONVERTED\n", encoding="utf-8")
+        output.write_text(fake_converted_identity_line(), encoding="utf-8")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     monkeypatch.setattr(crypto_module, "_run", fake_run)
@@ -505,7 +509,7 @@ def test_the_private_key_is_never_written_to_a_shared_location(tmp_path, monkeyp
     def fake_run(cmd, *args, **kwargs):
         output = Path(cmd[cmd.index("-o") + 1])
         observed.append(output)
-        output.write_text("AGE-PLUGIN-PQ-1CONVERTED\n", encoding="utf-8")
+        output.write_text(fake_converted_identity_line(), encoding="utf-8")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     monkeypatch.setattr(crypto_module, "_run", fake_run)

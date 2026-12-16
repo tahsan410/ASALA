@@ -251,7 +251,7 @@ The CI jobs install `age` and `age-keygen` from the upstream v1.4.0 tarball. At 
 | **Decrypt** with that identity, **no plugin** | **exit 0, plaintext recovered** |
 | The four plugin-sensitive tests, **no plugin** | **4 passed** — not skipped |
 
-**Conclusion: CI is not affected.** age v1.3.0 and later have post-quantum support **built in**; the plugin is only needed to add that support to *older* clients, and to perform the `age-plugin-pq -identity` conversion that `crypto.py` uses for the legacy native-PQ identity format. With v1.4.0 the encrypt and decrypt paths both work without it, and the four tests that exercise the native-PQ conversion use a deliberately fake key (`AGE-SECRET-KEY-PQ-TESTONLYNOTAREALKEY`) so they assert the *cleanup* behaviour rather than a successful conversion — which is why they pass either way.
+**Conclusion: CI is not affected.** age v1.3.0 and later have post-quantum support **built in**; the plugin is only needed to add that support to *older* clients, and to perform the `age-plugin-pq -identity` conversion that `crypto.py` uses for the legacy native-PQ identity format. With v1.4.0 the encrypt and decrypt paths both work without it, and the four tests that exercise the native-PQ conversion use a deliberately fake key (built by `conftest.fake_native_pq_identity_line()`) so they assert the *cleanup* behaviour rather than a successful conversion — which is why they pass either way.
 
 **No required CI test skips or fails because of the missing plugin.** The four `test_backup_secure_temp.py` tests are not skipped: they are covered by the `passed >= 250` floor, and the POSIX job's explicit "a skipped assertion proves nothing" check applies to the permission assertions, not to these.
 
