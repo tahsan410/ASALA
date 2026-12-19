@@ -126,8 +126,13 @@ def main() -> int:
                 role_code=ADMIN_ROLE,
                 created_by=None,
             )
+            # Read the value while the session is still open. `create_admin`
+            # commits, which expires the instance, and the session closes
+            # right after this block, so reading `staff.email` below would
+            # raise a DetachedInstanceError.
+            created_email = staff.email
 
-        print(f"Created {ADMIN_ROLE} account '{staff.email}'.")
+        print(f"Created {ADMIN_ROLE} account '{created_email}'.")
         print("This account has NO working MFA yet, so it cannot sign in.")
         print(f"Enroll it with: python -m app.admin.reset_mfa {email}")
         return 0

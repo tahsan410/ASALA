@@ -23,6 +23,32 @@ export function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.kind === 'http' && error.status === 404;
 }
 
+/**
+ * The message the server sent, when it sent one.
+ *
+ * The backend answers a refusal with `{"detail": "...", "code": "..."}`. The
+ * `detail` is short text that is written for the person who is looking at the
+ * screen ("This category still holds products. Move them to another category
+ * first."), and it never carries personal data, secrets or internal detail.
+ *
+ * So the server's own words are used as the message, because they say what
+ * actually happened. The generic "the server answered 409" says nothing the
+ * reader can act on.
+ *
+ * A `detail` that is not a string is ignored, and a server that says nothing
+ * useful falls back to the generic text.
+ */
+export function serverDetail(body: unknown, fallback: string): string {
+  if (typeof body === 'object' && body !== null && !Array.isArray(body)) {
+    const detail = (body as Record<string, unknown>).detail;
+    if (typeof detail === 'string') {
+      const trimmed = detail.trim();
+      if (trimmed.length > 0) return trimmed;
+    }
+  }
+  return fallback;
+}
+
 export function toApiError(error: unknown): ApiError {
   return error instanceof ApiError ? error : new ApiError('network', 'Unexpected error');
 }

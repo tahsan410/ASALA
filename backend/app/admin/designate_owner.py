@@ -128,8 +128,13 @@ def main() -> int:
             except DesignationRefused as exc:
                 print(f"Refused: {exc}")
                 return 1
+            # Read the value while the session is still open.
+            # `designate_owner` commits, which expires the instance, and the
+            # session closes right after this block, so reading `staff.email`
+            # below would raise a DetachedInstanceError.
+            owner_email = staff.email
 
-        print(f"'{staff.email}' is now the Owner.")
+        print(f"'{owner_email}' is now the Owner.")
         print("This account holds every permission. No other account can hold them.")
         print("To grant permissions to the other staff, sign in as the Owner and use the staff manager.")
         return 0

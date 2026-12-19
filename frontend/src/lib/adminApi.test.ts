@@ -270,3 +270,40 @@ test('a refused staff call carries the server code', async () => {
     },
   );
 });
+
+test("a refusal shows the server's own message, not a bare status", async () => {
+  const api = client(() =>
+    json(
+      {
+        detail: 'This category still holds products. Move them to another category first.',
+        code: 'category_in_use',
+      },
+      409,
+    ),
+  );
+  await assert.rejects(
+    () => api.archiveCategory('cat-1'),
+    (error: unknown) => {
+      assert.ok(error instanceof ApiError);
+      assert.equal(error.status, 409);
+      assert.equal(error.code, 'category_in_use');
+      assert.equal(
+        error.message,
+        'This category still holds products. Move them to another category first.',
+      );
+      return true;
+    },
+  );
+});
+
+test('a refusal with no message falls back to the generic text', async () => {
+  const api = client(() => json({ code: 'category_in_use' }, 409));
+  await assert.rejects(
+    () => api.archiveCategory('cat-1'),
+    (error: unknown) => {
+      assert.ok(error instanceof ApiError);
+      assert.equal(error.message, 'The server answered 409');
+      return true;
+    },
+  );
+});

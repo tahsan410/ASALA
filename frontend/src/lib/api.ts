@@ -1,4 +1,4 @@
-import { ApiError } from './apiError.ts';
+import { ApiError, serverDetail } from './apiError.ts';
 import { parseCategoryList, parseProductDetail, parseProductPage } from './catalogTypes.ts';
 import type { Category, ProductDetail, ProductPage, SortKey } from './catalogTypes.ts';
 import { parseCheckoutOptions, parseOrderConfirmation } from './checkoutTypes.ts';
@@ -66,7 +66,7 @@ export function createApiClient(options: { baseUrl: string; fetchImpl?: FetchLik
       if (!response.ok) {
         const body = typeof data === 'object' && data !== null && !Array.isArray(data) ? (data as Record<string, unknown>) : null;
         const code = body && typeof body.code === 'string' ? body.code : null;
-        throw new ApiError('http', `The server answered ${response.status}`, response.status, code, body);
+        throw new ApiError('http', serverDetail(body, `The server answered ${response.status}`), response.status, code, body);
       }
       return { status: response.status, data };
     } finally {

@@ -6,7 +6,7 @@
 // picked up immediately. The token is never put into a URL, a query string or
 // a log line.
 
-import { ApiError } from './apiError.ts';
+import { ApiError, serverDetail } from './apiError.ts';
 import { loadSession } from './adminSession.ts';
 import { API_BASE_URL } from './config.ts';
 import { parseImage, parseImageList, parseStaff, parseStaffList, parseStaffMember, parsePermissionUpdate, type AdminImage, type AdminImageList, type AdminStaff, type AdminStaffList, type AdminStaffMember, type AdminPermissionUpdate } from './adminTypes.ts';
@@ -28,6 +28,15 @@ import {
   type AdminVariantCreateInput,
   type AdminVariantUpdateInput,
 } from './adminProductTypes.ts';
+import {
+  parseAdminCategory,
+  parseAdminCategoryManagerList,
+  parseAdminCategoryState,
+  type AdminCategory,
+  type AdminCategoryCreateInput,
+  type AdminCategoryManagerList,
+  type AdminCategoryUpdateInput,
+} from './adminCategoryTypes.ts';
 import {
   parseAdminOrder,
   parseAdminOrderList,
@@ -104,7 +113,7 @@ export function createAdminApi(options: { baseUrl: string; fetchImpl?: FetchLike
     if (!response.ok) {
       const body = typeof data === 'object' && data !== null && !Array.isArray(data) ? (data as Record<string, unknown>) : null;
       const code = body && typeof body.code === 'string' ? body.code : null;
-      throw new ApiError('http', `The server answered ${response.status}`, response.status, code, body);
+      throw new ApiError('http', serverDetail(body, `The server answered ${response.status}`), response.status, code, body);
     }
     return data;
   }
@@ -247,10 +256,98 @@ export function createAdminApi(options: { baseUrl: string; fetchImpl?: FetchLike
       const suffix = query.toString();
       return parseAdminProductList(await exchange('GET', `/api/admin/products${suffix ? `?${suffix}` : ''}`));
     },
-
-    /** The categories a product may be put in. Read-only in the browser. */
+    /**
+     * The categories a product may be put in.
+     *
+     * This is the DROPDOWN list: the active, unarchived categories only. The
+     * manager list is categoryManagerList, and the two are never the same
+     * thing: the dropdown is what a product may be put into, the manager list
+     * is what an admin must always be able to find.
+     */
     async categories(): Promise<AdminCategoryList> {
       return parseAdminCategoryList(await exchange('GET', '/api/admin/products/categories'));
+    },
+
+    // ---- the category manager -----------------------------------------------
+
+    /**
+     * Every category, including the archived ones.
+     *
+     * An admin must always be able to find a category again, so the archived
+     * ones stay in this list, marked as archived.
+     */
+    async categoryManagerList(): Promise<AdminCategoryManagerList> {
+      return parseAdminCategoryManagerList(
+        await exchange('GET', '/api/admin/products/categories/all'),
+      );
+    },
+
+    /** Creates one category. It starts active and unarchived. */
+    async createCategory(input: AdminCategoryCreateInput): Promise<AdminCategory> {
+      const category = parseAdminCategory(
+        await exchange('POST', '/api/admin/products/categories', { body: input }),
+      );
+      if (!category) throw new ApiError('parse', 'The server did not send a valid category');
+      return category;
+    },
+
+    /**
+     * Changes one category.
+     *
+     * Only the fields that are present are changed. The lifecycle is not part
+     * of this: an archived category refuses an ordinary edit, and only the
+     * lifecycle endpoints can change isActive.
+     */
+    async updateCategory(
+      categoryId: string,
+      input: AdminCategoryUpdateInput,
+    ): Promise<AdminCategory> {
+      const category = parseAdminCategory(
+        await exchange('PATCH', `/api/admin/products/categories/${encodeURIComponent(categoryId)}`, {
+          body: input,
+        }),
+      );
+      if (!category) throw new ApiError('parse', 'The server did not send a valid category');
+      return category;
+    },
+
+    /** Shows a category on the storefront. */
+    async activateCategory(categoryId: string): Promise<AdminCategory> {
+      const state = parseAdminCategoryState(
+        await exchange('POST', `/api/admin/products/categories/${encodeURIComponent(categoryId)}/activate`, {
+          body: {},
+        }),
+      );
+      if (!state) throw new ApiError('parse', 'The server did not send a valid category');
+      return state.category;
+    },
+
+    /** Hides a category from the storefront, without archiving it. */
+    async deactivateCategory(categoryId: string): Promise<AdminCategory> {
+      const state = parseAdminCategoryState(
+        await exchange('POST', `/api/admin/products/categories/${encodeURIComponent(categoryId)}/deactivate`, {
+          body: {},
+        }),
+      );
+      if (!state) throw new ApiError('parse', 'The server did not send a valid category');
+      return state.category;
+    },
+
+    /**
+     * Archives a category.
+     *
+     * The server refuses this with a 409 when the category still holds
+     * products: they have to be moved to another category first. The row is
+     * never deleted, so an archived category stays findable.
+     */
+    async archiveCategory(categoryId: string): Promise<AdminCategory> {
+      const state = parseAdminCategoryState(
+        await exchange('POST', `/api/admin/products/categories/${encodeURIComponent(categoryId)}/archive`, {
+          body: {},
+        }),
+      );
+      if (!state) throw new ApiError('parse', 'The server did not send a valid category');
+      return state.category;
     },
 
     // ---- the order manager -------------------------------------------------------------------

@@ -25,6 +25,8 @@ import { AdminOrders } from './AdminOrders.tsx';
 import { AdminProducts } from './AdminProducts.tsx';
 import { AdminStaffManager } from './AdminStaffManager.tsx';
 import { ProductManager, productPermissions } from './ProductManager.tsx';
+import { CategoryManager } from './CategoryManager.tsx';
+import type { AdminCategory } from '../../lib/adminCategoryTypes.ts';
 import { mediaPermissions } from './productManagerRules.ts';
 import { orderWriteErrorMessage, type OrderWritePermissions } from './orderWriteRules.ts';
 
@@ -52,7 +54,7 @@ export function AdminApp() {
 
   // The staff area. Only the Owner may open it, so the tab is hidden from
   // everybody else and the server refuses it in any case.
-  const [tab, setTab] = useState<'products' | 'manage' | 'staff' | 'orders'>('products');
+  const [tab, setTab] = useState<'products' | 'manage' | 'categories' | 'staff' | 'orders'>('products');
   const [staffMembers, setStaffMembers] = useState<AdminStaffMember[]>([]);
   const [catalogue, setCatalogue] = useState<PermissionCatalogue | null>(null);
 
@@ -65,6 +67,12 @@ export function AdminApp() {
   const [managedSearch, setManagedSearch] = useState('');
   const [managedLoading, setManagedLoading] = useState(false);
   const [managedError, setManagedError] = useState<string | null>(null);
+
+  // The category manager. It keeps the archived categories too, so an admin
+  // can always find a category again.
+  const [managedCategoriesAll, setManagedCategoriesAll] = useState<AdminCategory[]>([]);
+  const [managedCategoriesAllLoading, setManagedCategoriesAllLoading] = useState(false);
+  const [managedCategoriesAllError, setManagedCategoriesAllError] = useState<string | null>(null);
 
   // The pictures of the open product. They have their own API and their own
   // permissions, so they are kept apart from the product itself.
@@ -166,6 +174,41 @@ export function AdminApp() {
 
   const permissions = productPermissions(session?.staff ?? null);
   const media = mediaPermissions(session?.staff ?? null);
+
+  /**
+   * The category manager list.
+   *
+   * This is the MANAGER list: it shows the archived categories too. It is
+   * never the dropdown list, which only holds the active, unarchived ones.
+   */
+  const loadManagedCategoryList = useCallback(async () => {
+    setManagedCategoriesAllLoading(true);
+    setManagedCategoriesAllError(null);
+    try {
+      const client = adminApi;
+      const list = await client.categoryManagerList();
+      setManagedCategoriesAll(list.items);
+    } catch (cause) {
+      setManagedCategoriesAll([]);
+      setManagedCategoriesAllError(
+        cause instanceof Error ? cause.message : 'ক্যাটাগরি লোড করা যায়নি।',
+      );
+    } finally {
+      setManagedCategoriesAllLoading(false);
+    }
+  }, []);
+
+
+  const categoryPermissions = {
+    canView: hasPermission(session?.staff ?? null, 'categories.view'),
+    canManage: hasPermission(session?.staff ?? null, 'categories.manage'),
+  };
+
+  useEffect(() => {
+    if (!token || !categoryPermissions.canView) return;
+    void loadManagedCategoryList();
+  }, [token, categoryPermissions.canView, loadManagedCategoryList]);
+
 
   const loadManagedList = useCallback(
     async (search: string) => {
@@ -378,6 +421,15 @@ export function AdminApp() {
             পণ্য ব্যবস্থাপনা
           </button>
         ) : null}
+        {categoryPermissions.canView ? (
+          <button
+            type="button"
+            className={'admin-tab' + (tab === 'categories' ? ' is-active' : '')}
+            onClick={() => setTab('categories')}
+          >
+            ক্যাটাগরি
+          </button>
+        ) : null}
         {canViewOrders ? (
           <button
             type="button"
@@ -459,6 +511,35 @@ export function AdminApp() {
           onReactivate={async (staffId, reason) => {
             await adminApi.reactivateStaff(staffId, reason);
             await loadStaff();
+          }}
+        />
+      ) : tab === 'categories' ? (
+        <CategoryManager
+          categories={managedCategoriesAll}
+          loading={managedCategoriesAllLoading}
+          error={managedCategoriesAllError}
+          canView={categoryPermissions.canView}
+          canManage={categoryPermissions.canManage}
+          onRefresh={() => void loadManagedCategoryList()}
+          onCreate={async (input) => {
+            await adminApi.createCategory(input);
+            await loadManagedCategoryList();
+          }}
+          onUpdate={async (categoryId, input) => {
+            await adminApi.updateCategory(categoryId, input);
+            await loadManagedCategoryList();
+          }}
+          onActivate={async (categoryId) => {
+            await adminApi.activateCategory(categoryId);
+            await loadManagedCategoryList();
+          }}
+          onDeactivate={async (categoryId) => {
+            await adminApi.deactivateCategory(categoryId);
+            await loadManagedCategoryList();
+          }}
+          onArchive={async (categoryId) => {
+            await adminApi.archiveCategory(categoryId);
+            await loadManagedCategoryList();
           }}
         />
       ) : tab === 'manage' ? (
@@ -564,3 +645,5 @@ export function AdminApp() {
     </div>
   );
 }
+
+

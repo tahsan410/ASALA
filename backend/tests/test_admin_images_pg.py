@@ -618,7 +618,18 @@ def test_deleting_a_product_removes_its_images(db):
 # ---- the transaction ------------------------------------------------------------------------
 
 def test_a_rolled_back_upload_leaves_the_database_unchanged(engine, cloudinary):
-    """A rollback undoes the image row and the audit row."""
+    """A rollback undoes the image row and the audit row.
+
+    **Why the counts are taken as a difference.** `audit_logs` is append-only:
+    a trigger refuses every UPDATE and every DELETE on it, so the rows other
+    tests wrote are still there and they can never be removed. Counting the
+    whole table would therefore only pass on a database that had never had an
+    audited write, which is not a property of this code but of the order the
+    tests happen to run in.
+
+    So the count is taken before and after, and what is asserted is that THIS
+    upload's rows are gone: the image row and the one audit row it wrote.
+    """
     connection = engine.connect()
     outer = connection.begin()
     session = Session(
@@ -628,6 +639,9 @@ def test_a_rolled_back_upload_leaves_the_database_unchanged(engine, cloudinary):
         autoflush=False,
     )
     try:
+        with engine.connect() as before:
+            audit_before = before.execute(text("SELECT count(*) FROM audit_logs")).scalar()
+
         product = make_product(session)
         staff = make_staff(session)
 
@@ -641,13 +655,15 @@ def test_a_rolled_back_upload_leaves_the_database_unchanged(engine, cloudinary):
         )
 
         assert session.execute(text("SELECT count(*) FROM product_images")).scalar() == 1
-        assert session.execute(text("SELECT count(*) FROM audit_logs")).scalar() >= 1
+        assert session.execute(text("SELECT count(*) FROM audit_logs")).scalar() >= audit_before + 1
 
         outer.rollback()
 
         with engine.connect() as observer:
             assert observer.execute(text("SELECT count(*) FROM product_images")).scalar() == 0
-            assert observer.execute(text("SELECT count(*) FROM audit_logs")).scalar() == 0
+            # The audit row this upload wrote is gone: the table is back to the
+            # number of rows it had before the upload.
+            assert observer.execute(text("SELECT count(*) FROM audit_logs")).scalar() == audit_before
     finally:
         session.close()
         connection.close()

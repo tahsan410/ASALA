@@ -23,7 +23,14 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response
 
-from app.admin import products_service, stock_service
+from app.admin import categories_service, products_service, stock_service
+from app.admin.category_schemas import (
+    CategoryCreateRequest,
+    CategoryListOut as CategoryManagerListOut,
+    CategoryOut,
+    CategoryStateResponse,
+    CategoryUpdateRequest,
+)
 from app.admin.deps import WriteSession, require_permission
 from app.admin.product_schemas import (
     CategoryListOut,
@@ -50,6 +57,7 @@ NO_STORE = "no-store"
 
 ProductId = Annotated[uuid.UUID, "The product"]
 VariantId = Annotated[uuid.UUID, "The variant"]
+CategoryId = Annotated[uuid.UUID, "The category"]
 
 
 def _variant_out(view: products_service.VariantView) -> VariantOut:
@@ -73,6 +81,23 @@ def _variant_out(view: products_service.VariantView) -> VariantOut:
             if view.on_hand_qty or view.available_qty or view.low_stock_threshold is not None
             else None
         ),
+    )
+
+
+def _category_out(view: categories_service.CategoryView) -> CategoryOut:
+    """One category as the admin sees it."""
+    return CategoryOut(
+        id=view.id,
+        slug=view.slug,
+        name_bn=view.name_bn,
+        name_en=view.name_en,
+        parent_id=view.parent_id,
+        sort_order=view.sort_order,
+        is_active=view.is_active,
+        is_archived=view.is_archived,
+        product_count=view.product_count,
+        created_at=view.created_at,
+        updated_at=view.updated_at,
     )
 
 
@@ -187,6 +212,119 @@ def list_categories(
             for category in categories
         ]
     )
+
+
+@router.get("/categories/all", response_model=CategoryManagerListOut)
+def list_all_categories(
+    response: Response,
+    session: WriteSession,
+    staff: Annotated[StaffUser, Depends(require_permission("categories.view"))],
+) -> CategoryListOut:
+    """Every category, including the archived ones.
+
+    This is the category manager list. `/categories` above is the product
+    dropdown and holds only the active, unarchived categories, so this one
+    is where an admin finds an archived category again.
+    """
+    categories = categories_service.list_categories(session)
+    response.headers["Cache-Control"] = NO_STORE
+    return CategoryManagerListOut(items=[_category_out(view) for view in categories])
+
+
+@router.post("/categories", response_model=CategoryOut, status_code=201)
+def create_category(
+    payload: CategoryCreateRequest,
+    response: Response,
+    session: WriteSession,
+    staff: Annotated[StaffUser, Depends(require_permission("categories.manage"))],
+) -> CategoryOut:
+    """Create one category.
+
+    The category starts active and unarchived. The slug is taken from the
+    name when it is not given; a name with no letters that can be used in a
+    web address needs a slug of its own.
+    """
+    view = categories_service.create_category(
+        session, actor_staff_id=staff.id, payload=payload
+    )
+    response.headers["Cache-Control"] = NO_STORE
+    return _category_out(view)
+
+
+@router.patch("/categories/{category_id}", response_model=CategoryOut)
+def update_category(
+    category_id: CategoryId,
+    payload: CategoryUpdateRequest,
+    response: Response,
+    session: WriteSession,
+    staff: Annotated[StaffUser, Depends(require_permission("categories.manage"))],
+) -> CategoryOut:
+    """Change the editable fields of one category.
+
+    The lifecycle is not touched here: an archived category refuses an
+    ordinary edit, so an edit can never bring it back.
+    """
+    view = categories_service.update_category(
+        session,
+        actor_staff_id=staff.id,
+        category_id=category_id,
+        payload=payload,
+    )
+    response.headers["Cache-Control"] = NO_STORE
+    return _category_out(view)
+
+
+@router.post("/categories/{category_id}/activate", response_model=CategoryStateResponse)
+def activate_category(
+    category_id: CategoryId,
+    response: Response,
+    session: WriteSession,
+    staff: Annotated[StaffUser, Depends(require_permission("categories.manage"))],
+) -> CategoryStateResponse:
+    """Show one category on the storefront again.
+
+    This does not un-archive anything: an archived category refuses this.
+    """
+    view = categories_service.set_category_active(
+        session, actor_staff_id=staff.id, category_id=category_id, active=True
+    )
+    response.headers["Cache-Control"] = NO_STORE
+    return CategoryStateResponse(category=_category_out(view))
+
+
+@router.post("/categories/{category_id}/deactivate", response_model=CategoryStateResponse)
+def deactivate_category(
+    category_id: CategoryId,
+    response: Response,
+    session: WriteSession,
+    staff: Annotated[StaffUser, Depends(require_permission("categories.manage"))],
+) -> CategoryStateResponse:
+    """Hide one category from the storefront. It stays in the admin."""
+    view = categories_service.set_category_active(
+        session, actor_staff_id=staff.id, category_id=category_id, active=False
+    )
+    response.headers["Cache-Control"] = NO_STORE
+    return CategoryStateResponse(category=_category_out(view))
+
+
+@router.post("/categories/{category_id}/archive", response_model=CategoryStateResponse)
+def archive_category(
+    category_id: CategoryId,
+    response: Response,
+    session: WriteSession,
+    staff: Annotated[StaffUser, Depends(require_permission("categories.manage"))],
+) -> CategoryStateResponse:
+    """Archive one category.
+
+    Nothing is deleted: products point at this row. A category that still
+    holds products is refused, because archiving it would take those
+    products off the storefront without anyone deciding that.
+    """
+    view = categories_service.archive_category(
+        session, actor_staff_id=staff.id, category_id=category_id
+    )
+    response.headers["Cache-Control"] = NO_STORE
+    return CategoryStateResponse(category=_category_out(view))
 
 
 @router.post("", response_model=ProductOut, status_code=201)
