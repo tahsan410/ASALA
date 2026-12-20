@@ -6,9 +6,9 @@ be used to recover anything: the codes are dead.
 
 Two rules make this safe:
 
-* **A code is spent the moment it is used.** `used_at` is set in the same
-  transaction as the recovery, so a code can never be used twice, not even by
-  two commands running at the same moment.
+* **A code is spent the moment it is used.** The unused rows are locked while
+  they are checked and `used_at` is set in the same transaction as recovery,
+  so two commands cannot consume the same code concurrently.
 * **A code never recovers anything but the MFA.** Issuing or using a code
   grants no role and no permission. The account keeps exactly the access it
   had, so the recovery can never become a way to become the Owner.
@@ -77,7 +77,7 @@ def consume_recovery_code(session: Session, *, staff: StaffUser, code: str) -> b
     rows = session.scalars(
         select(StaffRecoveryCode).where(
             StaffRecoveryCode.staff_user_id == staff.id, StaffRecoveryCode.used_at.is_(None)
-        )
+        ).with_for_update()
     ).all()
     for row in rows:
         if verify_password(row.code_hash, code.strip()):

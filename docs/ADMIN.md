@@ -320,6 +320,12 @@ already designated Owner and keeps exactly the roles and permissions that
 account had, so a recovery can never become an elevation. The code is spent
 the moment it is used, and every step is written to the audit log.
 
+**Production limitation:** `recover_owner_mfa` is an existing guarded
+local/scratch command. `db_guard.py` intentionally refuses production, so do
+not point it at Neon production or change that guard. Production Owner MFA
+recovery needs a separately reviewed and implemented recovery workflow. The
+first-Owner provisioning command below is not a recovery command.
+
 ### Starting a new MFA enrollment
 
 Use this when an authenticator phone is lost or replaced.
@@ -356,7 +362,173 @@ The cleanup needs `--confirm` **and** the exact text `DELETE ORPHANS` typed
 back. It checks the database again right before every delete, so an asset that
 a `product_images` row points at is never removed.
 
-## 6. The settings
+## 7. One-time production Owner provisioning
+
+Production has a separate command because the existing bootstrap commands are
+deliberately refused by `db_guard.py`. This command has its own exact-target
+gate and one-time authorization. It does not use migration authorization,
+bootstrap authorization, the Render database URL, or a pooled Neon URL. It is
+designed to run from a controlled local checkout because Render Free does not
+provide Shell or one-off jobs.
+
+The command refuses pooled hosts, requires the declared URL host and database
+to match exactly, verifies the live `current_database()` identity before any
+write, and requires PostgreSQL TLS hostname verification. It takes a
+transaction-scoped advisory lock, then rechecks that there are no staff
+accounts, Owner holder, or `super_admin`. Account creation, role assignment,
+Owner designation, encrypted TOTP, recovery-code hashes, and audit rows are
+committed together only after a valid TOTP code is supplied. Invalid codes and
+failures before commit is attempted leave no committed changes. A commit error
+can have an uncertain outcome; follow the independent-verification procedure
+below and do not assume rollback. A second invocation refuses once a staff
+account exists.
+
+### Before running
+
+1. Confirm the production schema has already been migrated and reviewed. This
+   command does not run migrations.
+2. In Render, confirm `ASALA_ADMIN_TOTP_SECRET_KEY` is configured on the
+   production backend. The key must be a valid Fernet key and must remain the
+   same for the life of the database. If it is missing, generate one with the
+   command below, set it as a Render secret, and deploy that setting before
+   provisioning. Never replace an existing key: that would make existing MFA
+   secrets undecryptable.
+3. On the controlled local machine, use the repository's
+   `feature/launch-readiness` checkout. Install the backend dependencies in
+   its virtual environment. Keep terminal recording, screen sharing, and
+   command transcripts off.
+4. Obtain the **direct**, non-pooled Neon connection string and note its exact
+   host and database name. Do not use a `-pooler` host. The URL and expected
+   target are local, temporary environment values; do not commit them or put
+   them in command arguments.
+
+Generate a Fernet key only if the production key does not already exist:
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+Set that value in Render as `ASALA_ADMIN_TOTP_SECRET_KEY` and make sure the
+local command process uses the exact same value. Treat it as a secret; do not
+paste it into chat, source files, or logs.
+
+### Run once from PowerShell
+
+From the repository root, set the production target values for this PowerShell
+process only. Read the direct URL and TOTP key without echoing them into shell
+history:
+
+```powershell
+$env:ASALA_OWNER_PROVISION_EXPECTED_HOST = '<exact direct Neon production host>'
+$env:ASALA_OWNER_PROVISION_EXPECTED_DATABASE = '<exact production database name>'
+$secureUrl = Read-Host 'Direct Neon production URL' -AsSecureString
+$urlPtr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureUrl)
+try { $env:ASALA_OWNER_PROVISION_DATABASE_URL = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($urlPtr) }
+finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($urlPtr) }
+$secureKey = Read-Host 'ASALA_ADMIN_TOTP_SECRET_KEY' -AsSecureString
+$keyPtr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureKey)
+try { $env:ASALA_ADMIN_TOTP_SECRET_KEY = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($keyPtr) }
+finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($keyPtr) }
+$provisionToken = (& .\backend\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(48))").Trim()
+$env:ASALA_OWNER_PROVISION_AUTHORIZATION = "$($env:ASALA_OWNER_PROVISION_EXPECTED_HOST)=$($env:ASALA_OWNER_PROVISION_EXPECTED_DATABASE):$provisionToken"
+Remove-Variable provisionToken
+```
+
+The generated authorization includes the exact `host=database` pair, followed
+by a random secret, so it cannot be reused for another declared target. Keep
+it in this process. The command asks you to enter it with hidden input, then requires the exact phrase
+`PROVISION FIRST PRODUCTION OWNER`. Do not save or print the authorization.
+Run:
+
+```powershell
+Push-Location .\backend
+try { .\.venv\Scripts\python.exe -m app.admin.provision_production_owner }
+finally { Pop-Location }
+```
+
+The command displays the authenticator provisioning URI in the controlled
+terminal before asking for the current six-digit code. If that code is valid,
+the Owner account, `super_admin` link, Owner holder row, encrypted TOTP secret,
+eight recovery-code hashes, and audit records are prepared in one transaction.
+The eight plain recovery codes are displayed once immediately before the
+transaction commit is attempted. Store them offline in a secure place separate
+from the authenticator; they cannot be retrieved later.
+
+If the command reports success, the commit completed and the displayed codes
+are usable. If it reports a failure before commit was attempted, no provisioning
+changes were committed and any displayed recovery codes can be discarded. If
+commit was attempted but its outcome is uncertain, **do not assume rollback,
+do not rerun provisioning, and do not use or discard the displayed recovery
+codes**. Keep them protected and verify the production database state through
+an approved independent procedure before taking further action. A
+failed/invalid TOTP code occurs before writes and leaves no account behind.
+
+Immediately clear the temporary values from PowerShell when the command exits,
+whether it succeeded or failed:
+
+```powershell
+Remove-Item Env:ASALA_OWNER_PROVISION_DATABASE_URL -ErrorAction SilentlyContinue
+Remove-Item Env:ASALA_OWNER_PROVISION_EXPECTED_HOST -ErrorAction SilentlyContinue
+Remove-Item Env:ASALA_OWNER_PROVISION_EXPECTED_DATABASE -ErrorAction SilentlyContinue
+Remove-Item Env:ASALA_OWNER_PROVISION_AUTHORIZATION -ErrorAction SilentlyContinue
+Remove-Item Env:ASALA_ADMIN_TOTP_SECRET_KEY -ErrorAction SilentlyContinue
+Remove-Variable secureUrl, urlPtr, secureKey, keyPtr, provisionToken -ErrorAction SilentlyContinue
+```
+
+Verify sign-in through the admin login page using the Owner password and
+authenticator code. Never run this command again after success; it refuses
+because staff now exists. Do not paste the URI, password, authorization, TOTP
+key, or recovery codes into Render logs, GitHub, or chat.
+
+### Recovery material
+
+The recovery codes are one-use, belong only to this Owner, and restore MFA
+only; they do not grant access or change permissions. Keep them offline and
+mark each used code as spent. If the authenticator is replaced, the existing
+recovery flow requires the Owner password plus one unused code. As noted above,
+its current command is guarded against production, so do not use it on Neon
+production; request a separately reviewed production recovery workflow before
+resetting production MFA. If both the authenticator and all recovery codes are
+lost, do not attempt database edits or reuse the first-Owner provisioner.
+
+### Production Owner lockout procedure and recovery design
+
+There is currently **no executable production MFA recovery command**. Do not
+run `recover_owner_mfa`, `reset_mfa`, or any bootstrap command against
+production; their existing guard must remain in force. Do not edit production
+identity tables directly.
+
+For an Owner lockout, stop privileged admin work and preserve the current
+Render and database configuration. Do not rotate
+`ASALA_ADMIN_TOTP_SECRET_KEY`, deploy an unreviewed recovery patch, or try the
+one-time first-Owner command again. Keep customer-facing services running if
+they remain healthy. Record the incident through the established internal
+incident process and wait for an approved recovery design before changing
+Owner credentials.
+
+A future production recovery workflow needs requirements that this project
+does not yet define: a pre-established, independently verifiable source for
+the business Owner's identity; at least two-person approval for a privileged
+recovery; and an approved evidence-retention policy. Without those, an
+operator-held recovery token or a database credential would be an unsafe
+substitute for proof of ownership.
+
+Once those requirements are approved, the separately authorized recovery
+command should require the existing Owner password and an unused recovery
+code when either is available, plus independent identity verification and a
+second approver. It should use its own temporary authorization bound to the
+exact direct production host and database, verify the live database identity
+with TLS hostname validation, serialize attempts with a transaction lock,
+consume the recovery code under a row lock, and atomically replace the
+encrypted TOTP secret and recovery-code set. It must leave the Owner row,
+roles, and permissions unchanged, revoke existing Owner sessions, and write an
+audit record containing approver/evidence references but no credentials or
+recovery secrets. If the password and every recovery code are lost, only the
+independent identity process can authorize recovery; absent that approved
+process, remain locked out rather than bypassing the safeguards.
+
+## 8. The settings
 
 | Variable | Needed for |
 |---|---|
@@ -394,7 +566,7 @@ enrollment.
 
 See `backend/.env.example` for the full list with placeholders.
 
-## 7. The browser journey test
+## 9. The browser journey test
 
 `frontend/e2e/adminStaff.e2e.mjs` drives the real admin pages in a real
 browser: the Owner signs in, the staff tab opens, a staff member is created,
