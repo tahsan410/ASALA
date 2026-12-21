@@ -1,4 +1,7 @@
 """Offline security and atomicity tests for production Owner provisioning."""
+import hmac
+import os
+import sys
 import uuid
 import warnings
 from types import SimpleNamespace
@@ -321,6 +324,7 @@ def test_hidden_input_refuses_when_terminal_echo_cannot_be_controlled():
 
 
 def test_getpass_echo_warning_aborts_without_using_fallback(monkeypatch):
+    monkeypatch.setattr(provision.sys, "platform", "linux")
     monkeypatch.setattr(provision.sys, "stdin", _Terminal(True))
     monkeypatch.setattr(provision.sys, "stderr", _Terminal(True))
     fallback_called = []
@@ -338,6 +342,7 @@ def test_getpass_echo_warning_aborts_without_using_fallback(monkeypatch):
 
 
 def test_unexpected_getpass_exception_is_sanitized(monkeypatch):
+    monkeypatch.setattr(provision.sys, "platform", "linux")
     monkeypatch.setattr(provision.sys, "stdin", _Terminal(True))
     monkeypatch.setattr(provision.sys, "stderr", _Terminal(True))
     monkeypatch.setattr(
@@ -349,6 +354,112 @@ def test_unexpected_getpass_exception_is_sanitized(monkeypatch):
         provision._hidden_input("password")
     assert "sensitive prompt context" not in str(info.value)
     assert info.value.__cause__ is None
+
+
+def test_windows_authorization_reads_clipboard_after_empty_hidden_input(monkeypatch, capsys):
+    secret = "hidden-clipboard-authorization"
+    monkeypatch.setattr(provision.sys, "platform", "win32")
+    monkeypatch.setattr(provision, "_require_secure_terminal", lambda: None)
+    monkeypatch.setattr(provision.getpass, "getpass", lambda _prompt: "")
+    monkeypatch.setattr(provision, "_read_windows_clipboard_text", lambda: secret)
+
+    assert provision._hidden_input("Authorization: ", clipboard_on_empty=True) == secret
+    captured = capsys.readouterr()
+    output = captured.out + captured.err
+    assert secret not in output
+
+
+def test_windows_authorization_empty_clipboard_returns_empty_input(monkeypatch):
+    monkeypatch.setattr(provision.sys, "platform", "win32")
+    monkeypatch.setattr(provision, "_require_secure_terminal", lambda: None)
+    monkeypatch.setattr(provision.getpass, "getpass", lambda _prompt: "")
+    monkeypatch.setattr(provision, "_read_windows_clipboard_text", lambda: "")
+
+    assert provision._hidden_input("Authorization: ", clipboard_on_empty=True) == ""
+
+
+def test_windows_clipboard_decoder_accepts_bounded_terminated_unicode():
+    assert provision._decode_windows_clipboard_text("auth-token\0".encode("utf-16-le")) == "auth-token"
+
+
+def test_windows_clipboard_decoder_rejects_oversized_text():
+    oversized = ("A" * (provision._WINDOWS_CLIPBOARD_MAX_UTF16_UNITS + 1) + "\0").encode("utf-16-le")
+    with pytest.raises(provision.SecureInputUnavailable, match="invalid size"):
+        provision._decode_windows_clipboard_text(oversized)
+
+
+def test_windows_clipboard_decoder_rejects_unterminated_text():
+    unterminated = "A" * (provision._WINDOWS_CLIPBOARD_MAX_UTF16_UNITS + 1)
+    with pytest.raises(provision.SecureInputUnavailable, match="unterminated or too long"):
+        provision._decode_windows_clipboard_text(unterminated.encode("utf-16-le"))
+
+
+def test_windows_clipboard_decoder_rejects_malformed_utf16():
+    with pytest.raises(provision.SecureInputUnavailable, match="malformed"):
+        provision._decode_windows_clipboard_text(b"\x00\xd8\x00\x00")
+
+
+def test_windows_hidden_input_interruption_does_not_read_or_print_secret(monkeypatch, capsys):
+    secret_marker = "hidden-input-interrupt-detail"
+    monkeypatch.setattr(provision.sys, "platform", "win32")
+    monkeypatch.setattr(provision, "_require_secure_terminal", lambda: None)
+    monkeypatch.setattr(
+        provision.getpass,
+        "getpass",
+        lambda _prompt: (_ for _ in ()).throw(KeyboardInterrupt(secret_marker)),
+    )
+    monkeypatch.setattr(
+        provision,
+        "_read_windows_clipboard_text",
+        lambda: (_ for _ in ()).throw(AssertionError("clipboard must not be read after interruption")),
+    )
+
+    with pytest.raises(KeyboardInterrupt):
+        provision._hidden_input("Authorization: ", clipboard_on_empty=True)
+    assert secret_marker not in capsys.readouterr().err
+
+
+def test_windows_authorization_clipboard_failure_is_sanitized(monkeypatch, capsys):
+    secret_marker = "private-clipboard-diagnostic"
+    monkeypatch.setattr(provision.sys, "platform", "win32")
+    monkeypatch.setattr(provision, "_require_secure_terminal", lambda: None)
+    monkeypatch.setattr(provision.getpass, "getpass", lambda _prompt: "")
+    monkeypatch.setattr(
+        provision,
+        "_read_windows_clipboard_text",
+        lambda: (_ for _ in ()).throw(RuntimeError(secret_marker)),
+    )
+
+    with pytest.raises(provision.SecureInputUnavailable) as info:
+        provision._hidden_input("Authorization: ", clipboard_on_empty=True)
+    assert secret_marker not in str(info.value)
+    assert info.value.__cause__ is None
+    assert secret_marker not in capsys.readouterr().err
+
+
+def test_windows_authorization_refuses_clipboard_when_hidden_echo_is_unsupported(monkeypatch):
+    monkeypatch.setattr(provision.sys, "platform", "win32")
+    monkeypatch.setattr(provision.sys, "stdin", _Terminal(False))
+    monkeypatch.setattr(provision.sys, "stderr", _Terminal(True))
+    monkeypatch.setattr(
+        provision,
+        "_read_windows_clipboard_text",
+        lambda: (_ for _ in ()).throw(AssertionError("clipboard must not be read without secure input")),
+    )
+
+    with pytest.raises(provision.SecureInputUnavailable, match="no secret was requested"):
+        provision._hidden_input("Authorization: ", clipboard_on_empty=True)
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32" or "ASALA_TEST_WINDOWS_CLIPBOARD_TEXT" not in os.environ,
+    reason="requires Windows and an explicitly configured harmless clipboard test value",
+)
+def test_windows_native_clipboard_api_reads_explicit_test_value():
+    expected = os.environ["ASALA_TEST_WINDOWS_CLIPBOARD_TEXT"]
+    actual = provision._read_windows_clipboard_text().rstrip("\r\n")
+    if not hmac.compare_digest(actual, expected):
+        pytest.fail("Windows clipboard did not match the configured harmless test value")
 
 
 def test_main_refuses_before_requesting_any_secret_when_no_terminal(monkeypatch, capsys):
@@ -384,7 +495,7 @@ def _stub_main_to_provision(monkeypatch, transaction, provisioner):
     hidden = iter(["authorization", "123456"])
     monkeypatch.setattr(provision, "_require_secure_terminal", lambda: None)
     monkeypatch.setattr(provision, "resolve_provision_target", lambda: target)
-    monkeypatch.setattr(provision, "_hidden_input", lambda _prompt: next(hidden))
+    monkeypatch.setattr(provision, "_hidden_input", lambda _prompt, **_kwargs: next(hidden))
     monkeypatch.setattr(provision, "authorization_matches", lambda _candidate: True)
     monkeypatch.setattr(provision, "verify_live_identity", lambda _target: engine)
     monkeypatch.setattr("builtins.input", lambda _prompt: next(inputs))

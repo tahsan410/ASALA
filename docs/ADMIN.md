@@ -437,8 +437,13 @@ Remove-Variable provisionToken
 
 The generated authorization includes the exact `host=database` pair, followed
 by a random secret, so it cannot be reused for another declared target. Keep
-it in this process. The command asks you to enter it with hidden input, then requires the exact phrase
-`PROVISION FIRST PRODUCTION OWNER`. Do not save or print the authorization.
+it in this process. The command asks you to enter it with hidden input, then
+requires the exact phrase `PROVISION FIRST PRODUCTION OWNER`. Do not save or
+print the authorization. In Windows PowerShell 5.1 ConsoleHost, Ctrl+V may not
+paste into a hidden prompt. Copy the authorization and press Enter at that
+prompt; if hidden input is empty, the command reads Unicode clipboard text
+directly without displaying it. If clipboard access fails, the command refuses
+to continue.
 Run:
 
 ```powershell
