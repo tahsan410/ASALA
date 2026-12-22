@@ -440,10 +440,12 @@ by a random secret, so it cannot be reused for another declared target. Keep
 it in this process. The command asks you to enter it with hidden input, then
 requires the exact phrase `PROVISION FIRST PRODUCTION OWNER`. Do not save or
 print the authorization. In Windows PowerShell 5.1 ConsoleHost, Ctrl+V may not
-paste into a hidden prompt. Copy the authorization and press Enter at that
-prompt; if hidden input is empty, the command reads Unicode clipboard text
-directly without displaying it. If clipboard access fails, the command refuses
-to continue.
+paste into a hidden prompt. Copy the authorization before starting the command.
+At the authorization prompt, press Enter to accept the Unicode clipboard
+snapshot captured immediately before the hidden prompt; clipboard changes while
+the prompt is waiting do not replace that snapshot. The command never displays
+the clipboard contents. If clipboard access fails and the prompt is empty, it
+refuses to continue; manually typed hidden input remains available.
 Run:
 
 ```powershell

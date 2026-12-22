@@ -1,6 +1,8 @@
 """Offline security and atomicity tests for production Owner provisioning."""
 import hmac
 import os
+import shutil
+import subprocess
 import sys
 import uuid
 import warnings
@@ -356,12 +358,23 @@ def test_unexpected_getpass_exception_is_sanitized(monkeypatch):
     assert info.value.__cause__ is None
 
 
-def test_windows_authorization_reads_clipboard_after_empty_hidden_input(monkeypatch, capsys):
+def test_windows_authorization_uses_pre_prompt_clipboard_snapshot(monkeypatch, capsys):
     secret = "hidden-clipboard-authorization"
+    clipboard = {"value": secret}
+
     monkeypatch.setattr(provision.sys, "platform", "win32")
     monkeypatch.setattr(provision, "_require_secure_terminal", lambda: None)
-    monkeypatch.setattr(provision.getpass, "getpass", lambda _prompt: "")
-    monkeypatch.setattr(provision, "_read_windows_clipboard_text", lambda: secret)
+
+    def read_clipboard():
+        return clipboard["value"]
+
+    def press_enter(_prompt):
+        # Simulate clipboard replacement while the hidden prompt is waiting.
+        clipboard["value"] = "unrelated clipboard content"
+        return ""
+
+    monkeypatch.setattr(provision.getpass, "getpass", press_enter)
+    monkeypatch.setattr(provision, "_read_windows_clipboard_text", read_clipboard)
 
     assert provision._hidden_input("Authorization: ", clipboard_on_empty=True) == secret
     captured = capsys.readouterr()
@@ -378,8 +391,57 @@ def test_windows_authorization_empty_clipboard_returns_empty_input(monkeypatch):
     assert provision._hidden_input("Authorization: ", clipboard_on_empty=True) == ""
 
 
+def test_windows_authorization_allows_hidden_typing_if_clipboard_is_unavailable(monkeypatch):
+    monkeypatch.setattr(provision.sys, "platform", "win32")
+    monkeypatch.setattr(provision, "_require_secure_terminal", lambda: None)
+    monkeypatch.setattr(
+        provision,
+        "_read_windows_clipboard_text",
+        lambda: (_ for _ in ()).throw(OSError("clipboard unavailable")),
+    )
+    monkeypatch.setattr(provision.getpass, "getpass", lambda _prompt: "typed-hidden-value")
+
+    assert provision._hidden_input("Authorization: ", clipboard_on_empty=True) == "typed-hidden-value"
+
+
 def test_windows_clipboard_decoder_accepts_bounded_terminated_unicode():
     assert provision._decode_windows_clipboard_text("auth-token\0".encode("utf-16-le")) == "auth-token"
+
+
+def test_windows_clipboard_decoder_handles_powershell_unicode_bom_non_ascii_and_suffix():
+    # Model the UTF-16LE CF_UNICODETEXT payload used by PowerShell's clipboard
+    # cmdlets, including a leading BOM, non-ASCII UTF-16, and trailing text.
+    value = f"\ufeff{AUTH}-雪-🛡-tail\r\n\0"
+    payload = value.encode("utf-16-le")
+
+    candidate = provision._decode_windows_clipboard_text(payload)
+    assert candidate == f"{AUTH}-雪-🛡-tail\r\n"
+
+
+def test_windows_clipboard_decoder_bom_normalization_preserves_exact_authorization():
+    payload = f"\ufeff{AUTH}\0".encode("utf-16-le")
+
+    candidate = provision._decode_windows_clipboard_text(payload)
+
+    assert candidate == AUTH
+    assert authorization_matches(candidate, TARGET_ENV)
+
+
+def test_windows_clipboard_decoder_preserves_non_ascii_and_all_trailing_characters():
+    value = "authorization-雪-🛡-last\0"
+    payload = value.encode("utf-16-le")
+
+    assert provision._decode_windows_clipboard_text(payload) == value[:-1]
+
+
+def test_windows_clipboard_decoder_stops_at_first_nul_in_larger_allocation():
+    expected = "ep-test.neon.tech=asala:" + ("A" * 105)
+    assert len(expected) == 129
+    # GlobalSize can describe an allocation with unused/stale capacity after
+    # the CF_UNICODETEXT terminator. The first NUL is authoritative.
+    padded_allocation = (expected + "\0" + ("stale-content" * 73)).encode("utf-16-le")
+
+    assert provision._decode_windows_clipboard_text(padded_allocation) == expected
 
 
 def test_windows_clipboard_decoder_rejects_oversized_text():
@@ -399,7 +461,7 @@ def test_windows_clipboard_decoder_rejects_malformed_utf16():
         provision._decode_windows_clipboard_text(b"\x00\xd8\x00\x00")
 
 
-def test_windows_hidden_input_interruption_does_not_read_or_print_secret(monkeypatch, capsys):
+def test_windows_hidden_input_interruption_does_not_print_clipboard_secret(monkeypatch, capsys):
     secret_marker = "hidden-input-interrupt-detail"
     monkeypatch.setattr(provision.sys, "platform", "win32")
     monkeypatch.setattr(provision, "_require_secure_terminal", lambda: None)
@@ -408,11 +470,7 @@ def test_windows_hidden_input_interruption_does_not_read_or_print_secret(monkeyp
         "getpass",
         lambda _prompt: (_ for _ in ()).throw(KeyboardInterrupt(secret_marker)),
     )
-    monkeypatch.setattr(
-        provision,
-        "_read_windows_clipboard_text",
-        lambda: (_ for _ in ()).throw(AssertionError("clipboard must not be read after interruption")),
-    )
+    monkeypatch.setattr(provision, "_read_windows_clipboard_text", lambda: secret_marker)
 
     with pytest.raises(KeyboardInterrupt):
         provision._hidden_input("Authorization: ", clipboard_on_empty=True)
@@ -460,6 +518,38 @@ def test_windows_native_clipboard_api_reads_explicit_test_value():
     actual = provision._read_windows_clipboard_text().rstrip("\r\n")
     if not hmac.compare_digest(actual, expected):
         pytest.fail("Windows clipboard did not match the configured harmless test value")
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32" or os.environ.get("ASALA_RUN_WINDOWS_CLIPBOARD_TESTS") != "1",
+    reason="requires explicit opt-in; overwrites clipboard with harmless synthetic test values",
+)
+def test_windows_powershell_clipboard_repeated_target_bound_lengths():
+    powershell = shutil.which("powershell.exe") or shutil.which("powershell")
+    if not powershell:
+        pytest.fail("Windows PowerShell 5.1 was not found")
+
+    prefix = "ep-test.neon.tech=asala:"
+    expected_129 = prefix + ("A" * (129 - len(prefix)))
+    values = [expected_129, prefix + "short-test-token", prefix + ("B" * 1057), expected_129]
+
+    for expected in values:
+        # Values are synthetic test data. Capture and suppress PowerShell output;
+        # compare only in memory so clipboard contents never appear in output.
+        command = f"Set-Clipboard -Value '{expected}'"
+        result = subprocess.run(
+            [powershell, "-NoProfile", "-NonInteractive", "-Command", command],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode:
+            if "Requested Clipboard operation did not succeed" in result.stderr:
+                pytest.skip("Windows clipboard service is unavailable in this session")
+            pytest.fail("PowerShell could not set the synthetic clipboard test value")
+        actual = provision._read_windows_clipboard_text().rstrip("\r\n")
+        if len(actual) != len(expected) or not hmac.compare_digest(actual, expected):
+            pytest.fail("Native PowerShell clipboard read did not match the latest synthetic value")
 
 
 def test_main_refuses_before_requesting_any_secret_when_no_terminal(monkeypatch, capsys):

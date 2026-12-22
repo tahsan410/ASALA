@@ -123,7 +123,12 @@ def _decode_windows_clipboard_text(buffer: bytes) -> str:
     if terminator is None or terminator // 2 > _WINDOWS_CLIPBOARD_MAX_UTF16_UNITS:
         raise SecureInputUnavailable("Refused: clipboard text is unterminated or too long.")
     try:
-        return buffer[:terminator].decode("utf-16-le", errors="strict")
+        text = buffer[:terminator].decode("utf-16-le", errors="strict")
+        # CF_UNICODETEXT normally carries UTF-16LE without a BOM, but clipboard
+        # producers can include U+FEFF. It is an encoding marker here, not part
+        # of the authorization value. Remove only one leading marker; preserve
+        # every other character for the exact authorization comparison.
+        return text[1:] if text.startswith("\ufeff") else text
     except UnicodeDecodeError:
         raise SecureInputUnavailable("Refused: clipboard text is malformed.") from None
 
@@ -131,15 +136,25 @@ def _decode_windows_clipboard_text(buffer: bytes) -> str:
 def _hidden_input(prompt: str, *, clipboard_on_empty: bool = False) -> str:
     """Read secrets with echo disabled; never use an echoed fallback."""
     _require_secure_terminal()
+    clipboard_snapshot = None
+    clipboard_unavailable = False
+    if clipboard_on_empty and sys.platform == "win32":
+        # Capture before the blocking prompt. Clipboard contents can be changed
+        # by another process while the operator is at the hidden prompt.
+        try:
+            clipboard_snapshot = _read_windows_clipboard_text()
+        except Exception:  # noqa: BLE001 - allow manual hidden input if clipboard is unavailable
+            clipboard_unavailable = True
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", getpass.GetPassWarning)
             value = getpass.getpass(prompt)
         if clipboard_on_empty and sys.platform == "win32" and not value:
-            # Windows PowerShell 5.1 ConsoleHost does not consistently deliver
-            # Ctrl+V/Shift+Insert through the raw hidden-input path. Read the
-            # clipboard directly only after empty hidden input; never echo it.
-            value = _read_windows_clipboard_text().rstrip("\r\n")
+            # PowerShell 5.1 ConsoleHost does not consistently paste into hidden
+            # input. Accept the pre-prompt snapshot only after empty input.
+            if clipboard_unavailable:
+                raise SecureInputUnavailable("Refused: clipboard input is unavailable; no secret was accepted.")
+            value = (clipboard_snapshot or "").rstrip("\r\n")
             if len(value) > _WINDOWS_CLIPBOARD_MAX_UTF16_UNITS or any(
                 not character.isprintable() for character in value
             ):
