@@ -437,15 +437,13 @@ Remove-Variable provisionToken
 
 The generated authorization includes the exact `host=database` pair, followed
 by a random secret, so it cannot be reused for another declared target. Keep
-it in this process. The command asks you to enter it with hidden input, then
-requires the exact phrase `PROVISION FIRST PRODUCTION OWNER`. Do not save or
-print the authorization. In Windows PowerShell 5.1 ConsoleHost, Ctrl+V may not
-paste into a hidden prompt. Copy the authorization before starting the command.
-At the authorization prompt, press Enter to accept the Unicode clipboard
-snapshot captured immediately before the hidden prompt; clipboard changes while
-the prompt is waiting do not replace that snapshot. The command never displays
-the clipboard contents. If clipboard access fails and the prompt is empty, it
-refuses to continue; manually typed hidden input remains available.
+it in this process. On Windows, the command validates this environment variable
+directly and does not prompt for or read authorization from the clipboard. On
+other platforms, authorization is entered with hidden input. The command still
+requires the exact phrase `PROVISION FIRST PRODUCTION OWNER` interactively.
+Do not save or print the authorization. Owner passwords and the current TOTP
+code are always requested through hidden prompts and are never accepted from
+environment variables.
 Run:
 
 ```powershell

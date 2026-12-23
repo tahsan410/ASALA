@@ -1,8 +1,6 @@
 """Offline security and atomicity tests for production Owner provisioning."""
 import hmac
 import os
-import shutil
-import subprocess
 import sys
 import uuid
 import warnings
@@ -34,6 +32,7 @@ from app.models.identity import (
 )
 
 TEST_KEY = Fernet.generate_key().decode()
+ORIGINAL_PROMPT_PASSWORD = provision._prompt_password
 AUTH = "ep-prod.ap-southeast-1.aws.neon.tech=asala:temporary-authorization-value-with-more-than-forty-characters"
 TARGET_ENV = {
     "ASALA_OWNER_PROVISION_DATABASE_URL": "postgresql://user:password@ep-prod.ap-southeast-1.aws.neon.tech/asala?sslmode=require",
@@ -195,10 +194,13 @@ def test_database_failure_after_partial_flush_is_rolled_back_by_session_transact
 @pytest.mark.parametrize(
     "updates",
     [
+        {AUTHORIZATION_ENV: ""},
         {"ASALA_OWNER_PROVISION_EXPECTED_HOST": "other.neon.tech"},
         {"ASALA_OWNER_PROVISION_EXPECTED_DATABASE": "wrong_database"},
         {"ASALA_OWNER_PROVISION_DATABASE_URL": TARGET_ENV["ASALA_OWNER_PROVISION_DATABASE_URL"].replace("ep-prod", "ep-prod-pooler")},
         {AUTHORIZATION_ENV: "too-short"},
+        {AUTHORIZATION_ENV: "other.neon.tech=asala:temporary-authorization-value-with-more-than-forty-characters"},
+        {AUTHORIZATION_ENV: "ep-prod.ap-southeast-1.aws.neon.tech=otherdb:temporary-authorization-value-with-more-than-forty-characters"},
     ],
 )
 def test_target_refuses_wrong_host_database_pooler_or_missing_authorization(updates):
@@ -241,6 +243,7 @@ def test_url_parse_failure_discards_raw_credential_exception_context(monkeypatch
 def test_authorization_is_compared_without_disclosing_value():
     assert authorization_matches(AUTH, TARGET_ENV)
     assert not authorization_matches("incorrect", TARGET_ENV)
+    assert not authorization_matches("", TARGET_ENV)
 
 
 class _Result:
@@ -358,198 +361,65 @@ def test_unexpected_getpass_exception_is_sanitized(monkeypatch):
     assert info.value.__cause__ is None
 
 
-def test_windows_authorization_uses_pre_prompt_clipboard_snapshot(monkeypatch, capsys):
-    secret = "hidden-clipboard-authorization"
-    clipboard = {"value": secret}
-
+@pytest.mark.parametrize("authorization", [None, "malformed", "other.neon.tech=asala:wrong-target-token"])
+def test_windows_authorization_rejects_missing_malformed_or_wrong_target(monkeypatch, authorization):
     monkeypatch.setattr(provision.sys, "platform", "win32")
-    monkeypatch.setattr(provision, "_require_secure_terminal", lambda: None)
+    if authorization is None:
+        monkeypatch.delenv(AUTHORIZATION_ENV, raising=False)
+    else:
+        monkeypatch.setenv(AUTHORIZATION_ENV, authorization)
 
-    def read_clipboard():
-        return clipboard["value"]
-
-    def press_enter(_prompt):
-        # Simulate clipboard replacement while the hidden prompt is waiting.
-        clipboard["value"] = "unrelated clipboard content"
-        return ""
-
-    monkeypatch.setattr(provision.getpass, "getpass", press_enter)
-    monkeypatch.setattr(provision, "_read_windows_clipboard_text", read_clipboard)
-
-    assert provision._hidden_input("Authorization: ", clipboard_on_empty=True) == secret
-    captured = capsys.readouterr()
-    output = captured.out + captured.err
-    assert secret not in output
+    candidate = provision._authorization_candidate()
+    if authorization is None:
+        assert candidate == ""
+        assert not authorization_matches(candidate, TARGET_ENV)
+    else:
+        assert not authorization_matches(candidate, TARGET_ENV)
 
 
-def test_windows_authorization_empty_clipboard_returns_empty_input(monkeypatch):
+def test_windows_authorization_accepts_valid_target_bound_environment_value(monkeypatch):
     monkeypatch.setattr(provision.sys, "platform", "win32")
-    monkeypatch.setattr(provision, "_require_secure_terminal", lambda: None)
-    monkeypatch.setattr(provision.getpass, "getpass", lambda _prompt: "")
-    monkeypatch.setattr(provision, "_read_windows_clipboard_text", lambda: "")
-
-    assert provision._hidden_input("Authorization: ", clipboard_on_empty=True) == ""
-
-
-def test_windows_authorization_allows_hidden_typing_if_clipboard_is_unavailable(monkeypatch):
-    monkeypatch.setattr(provision.sys, "platform", "win32")
-    monkeypatch.setattr(provision, "_require_secure_terminal", lambda: None)
+    monkeypatch.setenv(AUTHORIZATION_ENV, AUTH)
+    monkeypatch.setenv("ASALA_OWNER_PASSWORD", "must-not-be-used")
+    monkeypatch.setenv("ASALA_OWNER_TOTP_CODE", "000000")
     monkeypatch.setattr(
-        provision,
-        "_read_windows_clipboard_text",
-        lambda: (_ for _ in ()).throw(OSError("clipboard unavailable")),
+        provision.getpass,
+        "getpass",
+        lambda _prompt: (_ for _ in ()).throw(AssertionError("authorization must not be prompted")),
     )
-    monkeypatch.setattr(provision.getpass, "getpass", lambda _prompt: "typed-hidden-value")
 
-    assert provision._hidden_input("Authorization: ", clipboard_on_empty=True) == "typed-hidden-value"
-
-
-def test_windows_clipboard_decoder_accepts_bounded_terminated_unicode():
-    assert provision._decode_windows_clipboard_text("auth-token\0".encode("utf-16-le")) == "auth-token"
-
-
-def test_windows_clipboard_decoder_handles_powershell_unicode_bom_non_ascii_and_suffix():
-    # Model the UTF-16LE CF_UNICODETEXT payload used by PowerShell's clipboard
-    # cmdlets, including a leading BOM, non-ASCII UTF-16, and trailing text.
-    value = f"\ufeff{AUTH}-雪-🛡-tail\r\n\0"
-    payload = value.encode("utf-16-le")
-
-    candidate = provision._decode_windows_clipboard_text(payload)
-    assert candidate == f"{AUTH}-雪-🛡-tail\r\n"
-
-
-def test_windows_clipboard_decoder_bom_normalization_preserves_exact_authorization():
-    payload = f"\ufeff{AUTH}\0".encode("utf-16-le")
-
-    candidate = provision._decode_windows_clipboard_text(payload)
+    candidate = provision._authorization_candidate()
 
     assert candidate == AUTH
     assert authorization_matches(candidate, TARGET_ENV)
 
 
-def test_windows_clipboard_decoder_preserves_non_ascii_and_all_trailing_characters():
-    value = "authorization-雪-🛡-last\0"
-    payload = value.encode("utf-16-le")
-
-    assert provision._decode_windows_clipboard_text(payload) == value[:-1]
-
-
-def test_windows_clipboard_decoder_stops_at_first_nul_in_larger_allocation():
-    expected = "ep-test.neon.tech=asala:" + ("A" * 105)
-    assert len(expected) == 129
-    # GlobalSize can describe an allocation with unused/stale capacity after
-    # the CF_UNICODETEXT terminator. The first NUL is authoritative.
-    padded_allocation = (expected + "\0" + ("stale-content" * 73)).encode("utf-16-le")
-
-    assert provision._decode_windows_clipboard_text(padded_allocation) == expected
-
-
-def test_windows_clipboard_decoder_rejects_oversized_text():
-    oversized = ("A" * (provision._WINDOWS_CLIPBOARD_MAX_UTF16_UNITS + 1) + "\0").encode("utf-16-le")
-    with pytest.raises(provision.SecureInputUnavailable, match="invalid size"):
-        provision._decode_windows_clipboard_text(oversized)
-
-
-def test_windows_clipboard_decoder_rejects_unterminated_text():
-    unterminated = "A" * (provision._WINDOWS_CLIPBOARD_MAX_UTF16_UNITS + 1)
-    with pytest.raises(provision.SecureInputUnavailable, match="unterminated or too long"):
-        provision._decode_windows_clipboard_text(unterminated.encode("utf-16-le"))
-
-
-def test_windows_clipboard_decoder_rejects_malformed_utf16():
-    with pytest.raises(provision.SecureInputUnavailable, match="malformed"):
-        provision._decode_windows_clipboard_text(b"\x00\xd8\x00\x00")
-
-
-def test_windows_hidden_input_interruption_does_not_print_clipboard_secret(monkeypatch, capsys):
-    secret_marker = "hidden-input-interrupt-detail"
-    monkeypatch.setattr(provision.sys, "platform", "win32")
-    monkeypatch.setattr(provision, "_require_secure_terminal", lambda: None)
-    monkeypatch.setattr(
-        provision.getpass,
-        "getpass",
-        lambda _prompt: (_ for _ in ()).throw(KeyboardInterrupt(secret_marker)),
+def test_windows_hidden_input_remains_for_password_and_totp(monkeypatch):
+    transaction = SimpleNamespace(commit=lambda: None, rollback=lambda: None)
+    _stub_main_to_provision(
+        monkeypatch,
+        transaction,
+        lambda *_args, **_kwargs: (SimpleNamespace(email="owner@example.test"), ["test-recovery-code"]),
     )
-    monkeypatch.setattr(provision, "_read_windows_clipboard_text", lambda: secret_marker)
-
-    with pytest.raises(KeyboardInterrupt):
-        provision._hidden_input("Authorization: ", clipboard_on_empty=True)
-    assert secret_marker not in capsys.readouterr().err
-
-
-def test_windows_authorization_clipboard_failure_is_sanitized(monkeypatch, capsys):
-    secret_marker = "private-clipboard-diagnostic"
     monkeypatch.setattr(provision.sys, "platform", "win32")
-    monkeypatch.setattr(provision, "_require_secure_terminal", lambda: None)
-    monkeypatch.setattr(provision.getpass, "getpass", lambda _prompt: "")
-    monkeypatch.setattr(
-        provision,
-        "_read_windows_clipboard_text",
-        lambda: (_ for _ in ()).throw(RuntimeError(secret_marker)),
-    )
+    monkeypatch.setenv(AUTHORIZATION_ENV, AUTH)
+    monkeypatch.setattr(provision, "authorization_matches", target_guard.authorization_matches)
+    hidden_prompts = []
+    hidden_values = iter(["A-Strong-Test-Password-123!", "A-Strong-Test-Password-123!", "123456"])
 
-    with pytest.raises(provision.SecureInputUnavailable) as info:
-        provision._hidden_input("Authorization: ", clipboard_on_empty=True)
-    assert secret_marker not in str(info.value)
-    assert info.value.__cause__ is None
-    assert secret_marker not in capsys.readouterr().err
+    def hidden(prompt):
+        hidden_prompts.append(prompt)
+        return next(hidden_values)
 
+    monkeypatch.setattr(provision, "_hidden_input", hidden)
+    monkeypatch.setattr(provision, "_prompt_password", ORIGINAL_PROMPT_PASSWORD)
 
-def test_windows_authorization_refuses_clipboard_when_hidden_echo_is_unsupported(monkeypatch):
-    monkeypatch.setattr(provision.sys, "platform", "win32")
-    monkeypatch.setattr(provision.sys, "stdin", _Terminal(False))
-    monkeypatch.setattr(provision.sys, "stderr", _Terminal(True))
-    monkeypatch.setattr(
-        provision,
-        "_read_windows_clipboard_text",
-        lambda: (_ for _ in ()).throw(AssertionError("clipboard must not be read without secure input")),
-    )
-
-    with pytest.raises(provision.SecureInputUnavailable, match="no secret was requested"):
-        provision._hidden_input("Authorization: ", clipboard_on_empty=True)
-
-
-@pytest.mark.skipif(
-    sys.platform != "win32" or "ASALA_TEST_WINDOWS_CLIPBOARD_TEXT" not in os.environ,
-    reason="requires Windows and an explicitly configured harmless clipboard test value",
-)
-def test_windows_native_clipboard_api_reads_explicit_test_value():
-    expected = os.environ["ASALA_TEST_WINDOWS_CLIPBOARD_TEXT"]
-    actual = provision._read_windows_clipboard_text().rstrip("\r\n")
-    if not hmac.compare_digest(actual, expected):
-        pytest.fail("Windows clipboard did not match the configured harmless test value")
-
-
-@pytest.mark.skipif(
-    sys.platform != "win32" or os.environ.get("ASALA_RUN_WINDOWS_CLIPBOARD_TESTS") != "1",
-    reason="requires explicit opt-in; overwrites clipboard with harmless synthetic test values",
-)
-def test_windows_powershell_clipboard_repeated_target_bound_lengths():
-    powershell = shutil.which("powershell.exe") or shutil.which("powershell")
-    if not powershell:
-        pytest.fail("Windows PowerShell 5.1 was not found")
-
-    prefix = "ep-test.neon.tech=asala:"
-    expected_129 = prefix + ("A" * (129 - len(prefix)))
-    values = [expected_129, prefix + "short-test-token", prefix + ("B" * 1057), expected_129]
-
-    for expected in values:
-        # Values are synthetic test data. Capture and suppress PowerShell output;
-        # compare only in memory so clipboard contents never appear in output.
-        command = f"Set-Clipboard -Value '{expected}'"
-        result = subprocess.run(
-            [powershell, "-NoProfile", "-NonInteractive", "-Command", command],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode:
-            if "Requested Clipboard operation did not succeed" in result.stderr:
-                pytest.skip("Windows clipboard service is unavailable in this session")
-            pytest.fail("PowerShell could not set the synthetic clipboard test value")
-        actual = provision._read_windows_clipboard_text().rstrip("\r\n")
-        if len(actual) != len(expected) or not hmac.compare_digest(actual, expected):
-            pytest.fail("Native PowerShell clipboard read did not match the latest synthetic value")
+    assert provision.main() == 0
+    assert hidden_prompts == [
+        "New Owner password (at least 12 characters): ",
+        "Repeat password: ",
+        "Current 6-digit authenticator code: ",
+    ]
 
 
 def test_main_refuses_before_requesting_any_secret_when_no_terminal(monkeypatch, capsys):
@@ -584,6 +454,7 @@ def _stub_main_to_provision(monkeypatch, transaction, provisioner):
     inputs = iter([provision.CONFIRMATION, "owner@example.test", "Owner"])
     hidden = iter(["authorization", "123456"])
     monkeypatch.setattr(provision, "_require_secure_terminal", lambda: None)
+    monkeypatch.setattr(provision.sys, "platform", "linux")
     monkeypatch.setattr(provision, "resolve_provision_target", lambda: target)
     monkeypatch.setattr(provision, "_hidden_input", lambda _prompt, **_kwargs: next(hidden))
     monkeypatch.setattr(provision, "authorization_matches", lambda _candidate: True)
@@ -594,6 +465,26 @@ def _stub_main_to_provision(monkeypatch, transaction, provisioner):
     monkeypatch.setattr(provision, "provisioning_uri", lambda *_args: "otpauth://test")
     monkeypatch.setattr(provision, "Session", lambda *_args, **_kwargs: SessionStub())
     monkeypatch.setattr(provision, "provision_owner", provisioner)
+
+
+def test_main_requires_exact_interactive_confirmation_phrase(monkeypatch, capsys):
+    _stub_main_to_provision(
+        monkeypatch,
+        SimpleNamespace(commit=lambda: None, rollback=lambda: None),
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("provisioning must not start")),
+    )
+    monkeypatch.setattr(
+        "builtins.input",
+        lambda _prompt: "PROVISION FIRST PRODUCTION OWNER extra",
+    )
+    monkeypatch.setattr(
+        provision,
+        "verify_live_identity",
+        lambda _target: (_ for _ in ()).throw(AssertionError("database verification must not start")),
+    )
+
+    assert provision.main() == 1
+    assert "Cancelled; nothing was changed." in capsys.readouterr().out
 
 
 def test_main_keyboard_interrupt_during_commit_warns_of_uncertain_outcome(monkeypatch, capsys):

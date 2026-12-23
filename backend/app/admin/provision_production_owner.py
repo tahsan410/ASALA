@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import getpass
 import hmac
+import os
 import re
 import sys
 import warnings
@@ -18,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.admin.audit import write_audit_log
 from app.admin.crypto import encrypt_secret
 from app.admin.owner_provision_guard import (
+    AUTHORIZATION_ENV,
     ProvisionTargetRefused,
     authorization_matches,
     resolve_provision_target,
@@ -51,9 +53,6 @@ class SecureInputUnavailable(RuntimeError):
     """A hidden prompt cannot be guaranteed to keep terminal echo disabled."""
 
 
-_WINDOWS_CLIPBOARD_MAX_UTF16_UNITS = 4096
-
-
 def _require_secure_terminal(stdin=None, stderr=None) -> None:
     """Refuse before prompting unless both input and prompt streams are terminals."""
     input_stream = sys.stdin if stdin is None else stdin
@@ -68,97 +67,13 @@ def _require_secure_terminal(stdin=None, stderr=None) -> None:
         )
 
 
-def _read_windows_clipboard_text() -> str:
-    """Read Unicode clipboard text without sending it to terminal output."""
-    import ctypes
-    from ctypes import wintypes
-
-    user32 = ctypes.WinDLL("user32", use_last_error=True)
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    user32.OpenClipboard.argtypes = [wintypes.HWND]
-    user32.OpenClipboard.restype = wintypes.BOOL
-    user32.CloseClipboard.argtypes = []
-    user32.CloseClipboard.restype = wintypes.BOOL
-    user32.GetClipboardData.argtypes = [wintypes.UINT]
-    user32.GetClipboardData.restype = wintypes.HANDLE
-    kernel32.GlobalSize.argtypes = [wintypes.HANDLE]
-    kernel32.GlobalSize.restype = ctypes.c_size_t
-    kernel32.GlobalLock.argtypes = [wintypes.HANDLE]
-    kernel32.GlobalLock.restype = ctypes.c_void_p
-    kernel32.GlobalUnlock.argtypes = [wintypes.HANDLE]
-    kernel32.GlobalUnlock.restype = wintypes.BOOL
-
-    if not user32.OpenClipboard(None):
-        raise OSError("Windows clipboard is unavailable")
-    try:
-        handle = user32.GetClipboardData(13)  # CF_UNICODETEXT
-        if not handle:
-            return ""
-        allocation_size = kernel32.GlobalSize(handle)
-        if allocation_size <= 0 or allocation_size % 2:
-            raise SecureInputUnavailable("Refused: clipboard text has an invalid size.")
-        read_size = min(allocation_size, (_WINDOWS_CLIPBOARD_MAX_UTF16_UNITS + 1) * 2)
-        pointer = kernel32.GlobalLock(handle)
-        if not pointer:
-            raise OSError("Windows clipboard text is unavailable")
-        try:
-            buffer = ctypes.string_at(pointer, read_size)
-            return _decode_windows_clipboard_text(buffer)
-        finally:
-            kernel32.GlobalUnlock(handle)
-    finally:
-        user32.CloseClipboard()
-
-
-def _decode_windows_clipboard_text(buffer: bytes) -> str:
-    """Decode only a bounded, NUL-terminated CF_UNICODETEXT buffer."""
-    max_size = (_WINDOWS_CLIPBOARD_MAX_UTF16_UNITS + 1) * 2
-    if len(buffer) > max_size or len(buffer) % 2:
-        raise SecureInputUnavailable("Refused: clipboard text has an invalid size.")
-
-    terminator = next(
-        (offset for offset in range(0, len(buffer), 2) if buffer[offset : offset + 2] == b"\x00\x00"),
-        None,
-    )
-    if terminator is None or terminator // 2 > _WINDOWS_CLIPBOARD_MAX_UTF16_UNITS:
-        raise SecureInputUnavailable("Refused: clipboard text is unterminated or too long.")
-    try:
-        text = buffer[:terminator].decode("utf-16-le", errors="strict")
-        # CF_UNICODETEXT normally carries UTF-16LE without a BOM, but clipboard
-        # producers can include U+FEFF. It is an encoding marker here, not part
-        # of the authorization value. Remove only one leading marker; preserve
-        # every other character for the exact authorization comparison.
-        return text[1:] if text.startswith("\ufeff") else text
-    except UnicodeDecodeError:
-        raise SecureInputUnavailable("Refused: clipboard text is malformed.") from None
-
-
-def _hidden_input(prompt: str, *, clipboard_on_empty: bool = False) -> str:
+def _hidden_input(prompt: str) -> str:
     """Read secrets with echo disabled; never use an echoed fallback."""
     _require_secure_terminal()
-    clipboard_snapshot = None
-    clipboard_unavailable = False
-    if clipboard_on_empty and sys.platform == "win32":
-        # Capture before the blocking prompt. Clipboard contents can be changed
-        # by another process while the operator is at the hidden prompt.
-        try:
-            clipboard_snapshot = _read_windows_clipboard_text()
-        except Exception:  # noqa: BLE001 - allow manual hidden input if clipboard is unavailable
-            clipboard_unavailable = True
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", getpass.GetPassWarning)
             value = getpass.getpass(prompt)
-        if clipboard_on_empty and sys.platform == "win32" and not value:
-            # PowerShell 5.1 ConsoleHost does not consistently paste into hidden
-            # input. Accept the pre-prompt snapshot only after empty input.
-            if clipboard_unavailable:
-                raise SecureInputUnavailable("Refused: clipboard input is unavailable; no secret was accepted.")
-            value = (clipboard_snapshot or "").rstrip("\r\n")
-            if len(value) > _WINDOWS_CLIPBOARD_MAX_UTF16_UNITS or any(
-                not character.isprintable() for character in value
-            ):
-                raise SecureInputUnavailable("Refused: clipboard input must be one line of printable text.")
         return value
     except SecureInputUnavailable:
         raise
@@ -166,6 +81,13 @@ def _hidden_input(prompt: str, *, clipboard_on_empty: bool = False) -> str:
         raise SecureInputUnavailable(
             "Refused: the terminal could not guarantee hidden input; no secret was accepted."
         ) from None
+
+
+def _authorization_candidate() -> str:
+    """Get authorization without clipboard use; Windows reads its process env directly."""
+    if sys.platform == "win32":
+        return os.environ.get(AUTHORIZATION_ENV, "")
+    return _hidden_input("Temporary provisioning authorization: ")
 
 
 def provision_owner(
@@ -318,10 +240,7 @@ def main() -> int:
     commit_attempted = False
     commit_completed = False
     try:
-        authorization = _hidden_input(
-            "Temporary provisioning authorization (press Enter to read clipboard if paste is unavailable): ",
-            clipboard_on_empty=True,
-        )
+        authorization = _authorization_candidate()
     except SecureInputUnavailable as exc:
         print(str(exc))
         return 1
